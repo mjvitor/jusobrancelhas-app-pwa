@@ -1,0 +1,1322 @@
+import React, {useState} from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Award,
+  CalendarCheck2,
+  Camera,
+  ClipboardList,
+  Database,
+  Download,
+  FileSpreadsheet,
+  Image as ImageIcon,
+  LogOut,
+  MessageSquareText,
+  Palette,
+  Plus,
+  RotateCcw,
+  Scissors,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type {
+  AnamnesisQuestion,
+  AnamnesisQuestionType,
+  GoogleCalendarUser,
+  ServiceItem,
+  SettingsSection,
+  StudioSettings,
+  StudioState,
+  WhatsAppTemplate,
+} from '../types';
+import {
+  compressImageFile,
+  formatCurrency,
+  generateId,
+  THEME_OPTIONS,
+  toDateKey,
+} from '../lib/utils';
+import {DEFAULT_PRO_AVATAR, DEFAULT_STUDIO_BANNER} from '../lib/seedData';
+import {validateBackupJson} from '../lib/db';
+import {exportStudioToExcel} from '../lib/exportExcel';
+import {Avatar} from './Avatar';
+import {PWAInstallButton} from './PWAInstallButton';
+import {GoogleSignInButton} from './GoogleSignInButton';
+
+interface SettingsViewProps {
+  state: StudioState;
+  activeSection: SettingsSection;
+  onChangeSection: (section: SettingsSection) => void;
+  onUpdateSettings: (next: StudioSettings) => void;
+  onImportState: (next: StudioState) => void;
+  onClearData: () => void;
+  onRestoreDemoData: () => void;
+  onNotify: (msg: string) => void;
+  googleUser: GoogleCalendarUser | null;
+  hasCalendarToken: boolean;
+  isGoogleAuthLoading: boolean;
+  onConnectGoogle: () => Promise<boolean>;
+  onDisconnectGoogle: () => Promise<void>;
+}
+
+const TEMPLATE_VARS = ['{nome}', '{servico}', '{data}', '{hora}', '{local}', '{valor_restante}'];
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  state,
+  activeSection,
+  onChangeSection,
+  onUpdateSettings,
+  onImportState,
+  onClearData,
+  onRestoreDemoData,
+  onNotify,
+  googleUser,
+  hasCalendarToken,
+  isGoogleAuthLoading,
+  onConnectGoogle,
+  onDisconnectGoogle,
+}) => {
+  const {settings} = state;
+
+  // Service state
+  const [srvName, setSrvName] = useState('');
+  const [srvDuration, setSrvDuration] = useState('45');
+  const [srvPrice, setSrvPrice] = useState('');
+  const [editingSrvId, setEditingSrvId] = useState<string | null>(null);
+
+  // Payment method & Expense category inputs
+  const [newMethod, setNewMethod] = useState('');
+  const [newExpCat, setNewExpCat] = useState('');
+
+  // Anamnesis question input
+  const [qLabel, setQLabel] = useState('');
+  const [qType, setQType] = useState<AnamnesisQuestionType>('boolean_detail');
+  const [qPlaceholder, setQPlaceholder] = useState('');
+  const [qOptionsText, setQOptionsText] = useState('');
+  const [editingQId, setEditingQId] = useState<string | null>(null);
+
+  // WhatsApp template input
+  const [tplName, setTplName] = useState('');
+  const [tplBody, setTplBody] = useState('');
+  const [editingTplId, setEditingTplId] = useState<string | null>(null);
+
+  // Confirmations
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmSeed, setConfirmSeed] = useState(false);
+
+  const patchSettings = (partial: Partial<StudioSettings>) => {
+    onUpdateSettings({...settings, ...partial});
+  };
+
+  const handleImageChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'profilePhotoUrl' | 'bannerPhotoUrl' | 'backgroundPhotoUrl'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const maxDim = field === 'profilePhotoUrl' ? 600 : 1200;
+      const compressed = await compressImageFile(file, maxDim, 0.82);
+      patchSettings({[field]: compressed});
+      onNotify('Imagem atualizada com sucesso.');
+    } catch {
+      onNotify('Não foi possível processar a imagem.');
+    }
+  };
+
+  // Services CRUD
+  const handleSaveService = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!srvName.trim()) return;
+    const item: ServiceItem = {
+      id: editingSrvId || generateId('srv'),
+      name: srvName.trim(),
+      durationMinutes: Math.max(5, Number(srvDuration) || 30),
+      price: Math.max(0, Number(srvPrice.replace(',', '.')) || 0),
+    };
+    const next = editingSrvId
+      ? settings.services.map((s) => (s.id === editingSrvId ? item : s))
+      : [...settings.services, item];
+    patchSettings({services: next});
+    setSrvName('');
+    setSrvDuration('45');
+    setSrvPrice('');
+    setEditingSrvId(null);
+    onNotify(editingSrvId ? 'Serviço atualizado.' : 'Serviço adicionado ao catálogo.');
+  };
+
+  const startEditService = (srv: ServiceItem) => {
+    setEditingSrvId(srv.id);
+    setSrvName(srv.name);
+    setSrvDuration(String(srv.durationMinutes));
+    setSrvPrice(String(srv.price));
+  };
+
+  const removeService = (id: string) => {
+    if (settings.services.length <= 1) {
+      onNotify('Mantenha pelo menos um serviço no catálogo.');
+      return;
+    }
+    patchSettings({services: settings.services.filter((s) => s.id !== id)});
+  };
+
+  // Payment Methods CRUD
+  const handleAddMethod = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newMethod.trim();
+    if (!cleaned) return;
+    if (settings.paymentMethods.some((m) => m.toLowerCase() === cleaned.toLowerCase())) {
+      onNotify('Essa forma de pagamento já existe.');
+      return;
+    }
+    patchSettings({paymentMethods: [...settings.paymentMethods, cleaned]});
+    setNewMethod('');
+    onNotify('Forma de pagamento adicionada.');
+  };
+
+  const removeMethod = (method: string) => {
+    if (settings.paymentMethods.length <= 1) {
+      onNotify('Mantenha pelo menos uma forma de pagamento.');
+      return;
+    }
+    patchSettings({paymentMethods: settings.paymentMethods.filter((m) => m !== method)});
+  };
+
+  // Expense Categories CRUD
+  const handleAddExpCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newExpCat.trim();
+    if (!cleaned) return;
+    if (settings.expenseCategories.some((c) => c.toLowerCase() === cleaned.toLowerCase())) {
+      onNotify('Essa categoria já existe.');
+      return;
+    }
+    patchSettings({expenseCategories: [...settings.expenseCategories, cleaned]});
+    setNewExpCat('');
+    onNotify('Categoria de despesa adicionada.');
+  };
+
+  const removeExpCategory = (cat: string) => {
+    if (settings.expenseCategories.length <= 1) {
+      onNotify('Mantenha pelo menos uma categoria.');
+      return;
+    }
+    patchSettings({expenseCategories: settings.expenseCategories.filter((c) => c !== cat)});
+  };
+
+  // Anamnesis Questions CRUD + Reorder
+  const handleSaveQuestion = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!qLabel.trim()) return;
+    const parsedOptions =
+      qType === 'select'
+        ? qOptionsText
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+    if (qType === 'select' && (!parsedOptions || parsedOptions.length < 2)) {
+      onNotify('Informe pelo menos 2 opções separadas por vírgula.');
+      return;
+    }
+
+    const item: AnamnesisQuestion = {
+      id: editingQId || generateId('q'),
+      label: qLabel.trim(),
+      type: qType,
+      detailPlaceholder: qPlaceholder.trim() || undefined,
+      options: parsedOptions,
+    };
+    const next = editingQId
+      ? settings.anamnesisQuestions.map((q) => (q.id === editingQId ? item : q))
+      : [...settings.anamnesisQuestions, item];
+    patchSettings({anamnesisQuestions: next});
+    setQLabel('');
+    setQType('boolean_detail');
+    setQPlaceholder('');
+    setQOptionsText('');
+    setEditingQId(null);
+    onNotify(editingQId ? 'Campo atualizado.' : 'Campo adicionado à ficha da cliente.');
+  };
+
+  const moveQuestion = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= settings.anamnesisQuestions.length) return;
+    const copy = [...settings.anamnesisQuestions];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(target, 0, moved);
+    patchSettings({anamnesisQuestions: copy});
+  };
+
+  // WhatsApp Templates CRUD
+  const handleSaveTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tplName.trim() || !tplBody.trim()) return;
+    const item: WhatsAppTemplate = {
+      id: editingTplId || generateId('tpl'),
+      name: tplName.trim(),
+      body: tplBody.trim(),
+    };
+    const next = editingTplId
+      ? settings.whatsappTemplates.map((t) => (t.id === editingTplId ? item : t))
+      : [...settings.whatsappTemplates, item];
+    patchSettings({whatsappTemplates: next});
+    setTplName('');
+    setTplBody('');
+    setEditingTplId(null);
+    onNotify(editingTplId ? 'Modelo atualizado.' : 'Modelo salvo.');
+  };
+
+  // Export / Import JSON & Excel
+  const handleExportBackup = () => {
+    const json = JSON.stringify(state, null, 2);
+    const blob = new Blob([json], {type: 'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ju-sobrancelhas-backup-${toDateKey(new Date())}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify('Backup JSON exportado com sucesso.');
+  };
+
+  const handleExportExcel = () => {
+    exportStudioToExcel({
+      appointments: state.appointments,
+      clients: state.clients,
+      expenses: state.expenses,
+      settings: state.settings,
+      periodLabel: 'Histórico Completo',
+      fileSuffix: 'completo',
+    });
+    onNotify('Planilha Excel (.xlsx) completa exportada.');
+  };
+
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const validated = validateBackupJson(text);
+      onImportState(validated);
+      onNotify('Backup importado e restaurado com sucesso.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao importar backup.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const sections: {
+    id: SettingsSection;
+    label: string;
+    hint: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: 'visual',
+      label: 'Identidade e Tema',
+      hint: 'Cores, fotos e endereço',
+      icon: <Palette className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'anamnesis',
+      label: 'Ficha Técnica',
+      hint: 'Campos de alergia e anamnese',
+      icon: <ClipboardList className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'services',
+      label: 'Serviços e Regras',
+      hint: 'Preços, pagamentos e fidelidade',
+      icon: <Scissors className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'whatsapp',
+      label: 'Mensagens WhatsApp',
+      hint: 'Textos prontos e variáveis',
+      icon: <MessageSquareText className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'data',
+      label: 'Backup, Excel e App',
+      hint: 'Exportar .xlsx, JSON e PWA',
+      icon: <Database className="w-4 h-4 shrink-0" />,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-display text-3xl font-semibold text-[var(--text-primary)] leading-tight">
+          Configurações do Estúdio
+        </h1>
+        <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5">
+          Todas as áreas de personalização visíveis em um toque
+        </p>
+      </div>
+
+      {/* 100% Visible Grid Section Navigation — Zero horizontal swiping required! */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        {sections.map((sec) => {
+          const active = activeSection === sec.id;
+          return (
+            <button
+              key={sec.id}
+              type="button"
+              onClick={() => onChangeSection(sec.id)}
+              className={`min-h-[68px] p-3.5 rounded-2xl border text-left flex flex-col justify-between gap-1.5 transition-colors cursor-pointer ${
+                active
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
+                  {sec.icon}
+                </span>
+                <span className="text-xs font-semibold text-[var(--text-primary)] leading-tight">
+                  {sec.label}
+                </span>
+              </div>
+              <span className="text-[11px] text-[var(--text-muted)] leading-snug">
+                {sec.hint}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 1. IDENTIDADE E TEMA */}
+      {activeSection === 'visual' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+              Dados do Estúdio
+            </h2>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="set-studio-name"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
+                  Nome do estúdio
+                </label>
+                <input
+                  id="set-studio-name"
+                  type="text"
+                  value={settings.studioName}
+                  onChange={(e) => patchSettings({studioName: e.target.value})}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="set-pro-name"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
+                  Nome da profissional
+                </label>
+                <input
+                  id="set-pro-name"
+                  type="text"
+                  value={settings.professionalName}
+                  onChange={(e) => patchSettings({professionalName: e.target.value})}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="set-address"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                >
+                  Endereço padrão do salão / estúdio
+                </label>
+                <input
+                  id="set-address"
+                  type="text"
+                  value={settings.defaultAddress}
+                  onChange={(e) => patchSettings({defaultAddress: e.target.value})}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-hairline)] space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Avatar
+                    src={settings.profilePhotoUrl}
+                    name={settings.professionalName}
+                    size="lg"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      Foto de perfil
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Exibida no topo da agenda
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="min-h-[40px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Alterar</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleImageChange(e, 'profilePhotoUrl')}
+                      className="sr-only"
+                    />
+                  </label>
+                  {settings.profilePhotoUrl !== DEFAULT_PRO_AVATAR && (
+                    <button
+                      type="button"
+                      onClick={() => patchSettings({profilePhotoUrl: DEFAULT_PRO_AVATAR})}
+                      title="Restaurar padrão"
+                      className="min-h-[40px] min-w-[40px] rounded-xl border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Banner do estúdio
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label className="min-h-[36px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer">
+                      <ImageIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>Trocar banner</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleImageChange(e, 'bannerPhotoUrl')}
+                        className="sr-only"
+                      />
+                    </label>
+                    {settings.bannerPhotoUrl !== DEFAULT_STUDIO_BANNER && (
+                      <button
+                        type="button"
+                        onClick={() => patchSettings({bannerPhotoUrl: DEFAULT_STUDIO_BANNER})}
+                        className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        Padrão
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <img
+                  src={settings.bannerPhotoUrl || DEFAULT_STUDIO_BANNER}
+                  alt="Preview do banner"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-28 object-cover rounded-xl border border-[var(--border-hairline)]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-5">
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                Paleta de Cores e Fundo
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Escolha o tema que mais combina com a identidade do seu estúdio
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              {THEME_OPTIONS.map((t) => {
+                const active = settings.theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      patchSettings({theme: t.id});
+                      onNotify(`Tema "${t.name}" aplicado.`);
+                    }}
+                    className={`w-full min-h-[58px] px-4 py-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)]'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-sm font-semibold text-[var(--text-primary)]">
+                        {t.name}
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)]">{t.description}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {t.swatches.map((hex, i) => (
+                        <span
+                          key={i}
+                          style={{backgroundColor: hex}}
+                          className="w-5 h-5 rounded-full border border-black/15"
+                        />
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    Imagem de plano de fundo (opcional)
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Aplicada suavemente atrás dos cards mantendo alta leitura
+                  </div>
+                </div>
+                <label className="min-h-[40px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                  <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Escolher</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleImageChange(e, 'backgroundPhotoUrl')}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+              {settings.backgroundPhotoUrl && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <img
+                      src={settings.backgroundPhotoUrl}
+                      alt="Fundo personalizado"
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-9 object-cover rounded-lg"
+                    />
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      Imagem de fundo ativa
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => patchSettings({backgroundPhotoUrl: ''})}
+                    className="min-h-[36px] px-2.5 rounded-lg text-xs text-[var(--danger)] hover:bg-[var(--danger)]/10 cursor-pointer"
+                  >
+                    Remover
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. FICHA TÉCNICA PARAMETRIZÁVEL */}
+      {activeSection === 'anamnesis' && (
+        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-5 max-w-3xl">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+              Campos da Ficha Técnica (Anamnese)
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              Adicione, edite, reordene ou remova os campos ligados a cada cliente (como alergia,
+              sensibilidade, tipo de pele ou qualquer pergunta personalizada).
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleSaveQuestion}
+            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3"
+          >
+            <div className="text-xs font-semibold text-[var(--text-secondary)]">
+              {editingQId ? 'Editando campo da ficha' : 'Adicionar novo campo à ficha'}
+            </div>
+            <input
+              type="text"
+              required
+              placeholder="Ex: Usa ácidos no rosto? / É gestante? / Cor de henna favorita"
+              value={qLabel}
+              onChange={(e) => setQLabel(e.target.value)}
+              className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <select
+                value={qType}
+                onChange={(e) => setQType(e.target.value as AnamnesisQuestionType)}
+                className="min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              >
+                <option value="boolean_detail">Sim / Não + campo de detalhe</option>
+                <option value="select">Lista de opções (botões de escolha)</option>
+                <option value="text">Texto curto livre</option>
+              </select>
+
+              {qType === 'select' ? (
+                <input
+                  type="text"
+                  required
+                  placeholder="Opções separadas por vírgula (ex: Normal, Oleosa, Seca)"
+                  value={qOptionsText}
+                  onChange={(e) => setQOptionsText(e.target.value)}
+                  className="min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              ) : (
+                <input
+                  type="text"
+                  placeholder="Dica do campo (opcional)"
+                  value={qPlaceholder}
+                  onChange={(e) => setQPlaceholder(e.target.value)}
+                  className="min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{editingQId ? 'Salvar Alteração' : 'Adicionar Campo'}</span>
+              </button>
+              {editingQId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingQId(null);
+                    setQLabel('');
+                    setQPlaceholder('');
+                    setQOptionsText('');
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {settings.anamnesisQuestions.map((q, index) => (
+              <div key={q.id} className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[var(--text-primary)]">{q.label}</div>
+                  <div className="text-xs text-[var(--text-muted)]">
+                    {q.type === 'boolean_detail'
+                      ? 'Sim/Não + detalhe'
+                      : q.type === 'select'
+                        ? `Opções: ${(q.options || []).join(', ')}`
+                        : 'Texto curto'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={index === 0}
+                    onClick={() => moveQuestion(index, -1)}
+                    aria-label="Mover para cima"
+                    className="min-h-[36px] min-w-[34px] rounded-lg border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={index === settings.anamnesisQuestions.length - 1}
+                    onClick={() => moveQuestion(index, 1)}
+                    aria-label="Mover para baixo"
+                    className="min-h-[36px] min-w-[34px] rounded-lg border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] disabled:opacity-35 cursor-pointer"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingQId(q.id);
+                      setQLabel(q.label);
+                      setQType(q.type);
+                      setQPlaceholder(q.detailPlaceholder || '');
+                      setQOptionsText((q.options || []).join(', '));
+                    }}
+                    className="min-h-[36px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchSettings({
+                        anamnesisQuestions: settings.anamnesisQuestions.filter(
+                          (item) => item.id !== q.id
+                        ),
+                      })
+                    }
+                    aria-label={`Remover ${q.label}`}
+                    className="min-h-[36px] min-w-[36px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. SERVIÇOS, PAGAMENTOS, FIDELIDADE E DESPESAS */}
+      {activeSection === 'services' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Services Catalog */}
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+              Catálogo de Serviços
+            </h2>
+
+            <form
+              onSubmit={handleSaveService}
+              className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5"
+            >
+              <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                {editingSrvId ? 'Editando serviço' : 'Adicionar novo serviço'}
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="Nome do serviço (ex: Design com Henna)"
+                value={srvName}
+                onChange={(e) => setSrvName(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="number"
+                  min="5"
+                  placeholder="Duração (min)"
+                  value={srvDuration}
+                  onChange={(e) => setSrvDuration(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  placeholder="Valor (R$)"
+                  value={srvPrice}
+                  onChange={(e) => setSrvPrice(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[42px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{editingSrvId ? 'Salvar Alteração' : 'Adicionar Serviço'}</span>
+                </button>
+                {editingSrvId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSrvId(null);
+                      setSrvName('');
+                      setSrvDuration('45');
+                      setSrvPrice('');
+                    }}
+                    className="min-h-[42px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {settings.services.map((srv) => (
+                <div key={srv.id} className="py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                      {srv.name}
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] tabular-nums">
+                      {srv.durationMinutes} min · {formatCurrency(srv.price)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditService(srv)}
+                      className="min-h-[38px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeService(srv.id)}
+                      aria-label={`Remover ${srv.name}`}
+                      className="min-h-[38px] min-w-[38px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right Column: Loyalty + Payment Methods + Expense Categories */}
+          <div className="space-y-5">
+            {/* Cartão Fidelidade */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <Award className="w-5 h-5 text-[var(--accent)]" />
+                <span>Cartão Fidelidade</span>
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label
+                    htmlFor="loyalty-goal"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
+                    Meta de visitas
+                  </label>
+                  <input
+                    id="loyalty-goal"
+                    type="number"
+                    min="2"
+                    max="20"
+                    value={settings.loyaltyGoal}
+                    onChange={(e) =>
+                      patchSettings({loyaltyGoal: Math.max(2, Number(e.target.value) || 5)})
+                    }
+                    className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm font-numeric text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="loyalty-reward"
+                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                  >
+                    Benefício ao completar
+                  </label>
+                  <input
+                    id="loyalty-reward"
+                    type="text"
+                    value={settings.loyaltyRewardLabel}
+                    onChange={(e) => patchSettings({loyaltyRewardLabel: e.target.value})}
+                    className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Formas de Pagamento */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                Formas de Pagamento
+              </h2>
+              <form onSubmit={handleAddMethod} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Ex: Link de Pagamento..."
+                  value={newMethod}
+                  onChange={(e) => setNewMethod(e.target.value)}
+                  className="flex-1 min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)]"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  Adicionar
+                </button>
+              </form>
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {settings.paymentMethods.map((method) => (
+                  <div key={method} className="py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-[var(--text-primary)]">{method}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeMethod(method)}
+                      aria-label={`Remover ${method}`}
+                      className="min-h-[36px] min-w-[36px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Categorias de Despesas */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                Categorias de Despesas
+              </h2>
+              <form onSubmit={handleAddExpCategory} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Ex: Cursos, Energia, Embalagens..."
+                  value={newExpCat}
+                  onChange={(e) => setNewExpCat(e.target.value)}
+                  className="flex-1 min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)]"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold shrink-0 cursor-pointer"
+                >
+                  Adicionar
+                </button>
+              </form>
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {settings.expenseCategories.map((cat) => (
+                  <div key={cat} className="py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-[var(--text-primary)]">{cat}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeExpCategory(cat)}
+                      aria-label={`Remover ${cat}`}
+                      className="min-h-[36px] min-w-[36px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. MODELOS WHATSAPP */}
+      {activeSection === 'whatsapp' && (
+        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-5 max-w-3xl">
+          <div>
+            <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+              Modelos de Mensagens WhatsApp
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-0.5">
+              Use variáveis dinâmicas para preencher automaticamente o nome, serviço, data, hora e
+              valor restante.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleSaveTemplate}
+            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3"
+          >
+            <div className="text-xs font-semibold text-[var(--text-secondary)]">
+              {editingTplId ? 'Editando modelo' : 'Criar novo modelo'}
+            </div>
+            <input
+              type="text"
+              required
+              placeholder="Título do modelo (ex: Aviso de Endereço)"
+              value={tplName}
+              onChange={(e) => setTplName(e.target.value)}
+              className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-[var(--text-muted)] mr-1">Inserir variável:</span>
+              {TEMPLATE_VARS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setTplBody((prev) => `${prev}${prev ? ' ' : ''}${v}`)}
+                  className="min-h-[32px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] font-numeric text-[var(--accent)] hover:border-[var(--accent)] cursor-pointer"
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+            <textarea
+              required
+              rows={3}
+              placeholder="Digite o texto da mensagem..."
+              value={tplBody}
+              onChange={(e) => setTplBody(e.target.value)}
+              className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{editingTplId ? 'Salvar Modelo' : 'Adicionar Modelo'}</span>
+              </button>
+              {editingTplId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingTplId(null);
+                    setTplName('');
+                    setTplBody('');
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {settings.whatsappTemplates.map((tpl) => (
+              <div key={tpl.id} className="py-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-[var(--text-primary)]">{tpl.name}</div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingTplId(tpl.id);
+                        setTplName(tpl.name);
+                        setTplBody(tpl.body);
+                      }}
+                      className="min-h-[36px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchSettings({
+                          whatsappTemplates: settings.whatsappTemplates.filter(
+                            (item) => item.id !== tpl.id
+                          ),
+                        })
+                      }
+                      aria-label={`Remover ${tpl.name}`}
+                      className="min-h-[36px] min-w-[36px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{tpl.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 5. BACKUP, PLANILHA EXCEL E APP */}
+      {activeSection === 'data' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                Exportar Planilha e Backup
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Exporte todos os serviços, financeiro, despesas e clientes em Excel (.xlsx) ou
+                faça backup completo em JSON.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#1F7A4D] hover:bg-[#19653F] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>Exportar Planilha Completa (.xlsx)</span>
+            </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                className="min-h-[48px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>Exportar Backup (JSON)</span>
+              </button>
+
+              <label className="min-h-[48px] px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer">
+                <Upload className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <span>Importar Backup</span>
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleImportBackup}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+              <h3 className="text-xs font-semibold text-[var(--text-secondary)]">
+                Dados de Exemplo e Limpeza
+              </h3>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {confirmSeed ? (
+                  <div className="flex items-center gap-2 w-full">
+                    <span className="text-xs text-[var(--text-secondary)] flex-1">
+                      Substituir pelos dados de exemplo?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRestoreDemoData();
+                        setConfirmSeed(false);
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer"
+                    >
+                      Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSeed(false)}
+                      className="min-h-[40px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs cursor-pointer"
+                    >
+                      Voltar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmSeed(true);
+                      setConfirmClear(false);
+                    }}
+                    className="min-h-[44px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4 text-[var(--accent)]" />
+                    <span>Carregar Dados de Exemplo</span>
+                  </button>
+                )}
+
+                {confirmClear ? (
+                  <div className="flex items-center gap-2 w-full">
+                    <span className="text-xs text-[var(--danger)] font-medium flex-1">
+                      Apagar todas as clientes, agendamentos e despesas?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearData();
+                        setConfirmClear(false);
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-[var(--danger)] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Apagar Tudo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClear(false)}
+                      className="min-h-[40px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmClear(true);
+                      setConfirmSeed(false);
+                    }}
+                    className="min-h-[44px] px-4 rounded-xl border border-[var(--danger)]/35 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger)]/10 inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Limpar Todos os Dados</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div>
+                <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <CalendarCheck2 className="w-5 h-5 text-[var(--accent)]" />
+                  <span>Google Agenda Automática</span>
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                  Cada profissional conecta a própria conta Google no seu aparelho. Novos
+                  agendamentos, reagendamentos e cancelamentos sincronizam diretamente no seu
+                  calendário.
+                </p>
+              </div>
+
+              {googleUser ? (
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                      {googleUser.displayName}
+                    </div>
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      {googleUser.email} ·{' '}
+                      <span
+                        className={
+                          hasCalendarToken
+                            ? 'text-[var(--success)] font-medium'
+                            : 'text-[var(--warning)] font-medium'
+                        }
+                      >
+                        {hasCalendarToken ? 'Sincronização ativa' : 'Sessão pausada'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GoogleSignInButton
+                      compact
+                      loading={isGoogleAuthLoading}
+                      label={hasCalendarToken ? 'Trocar conta Google' : 'Reconectar conta'}
+                      onClick={() => {
+                        void onConnectGoogle();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onDisconnectGoogle();
+                      }}
+                      className="min-h-[44px] px-3.5 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)]/35 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Desconectar</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <GoogleSignInButton
+                  loading={isGoogleAuthLoading}
+                  label="Conectar com Google Agenda"
+                  onClick={() => {
+                    void onConnectGoogle();
+                  }}
+                />
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div>
+                <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                  Aplicativo no Celular (PWA)
+                </h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                  Instale o {settings.studioName} na tela inicial do seu smartphone para abrir em
+                  tela cheia como um aplicativo nativo e acessar seus dados mesmo offline.
+                </p>
+              </div>
+              <PWAInstallButton variant="full" />
+              <div className="pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)] tabular-nums">
+                Versão 1.2 · {state.clients.length} clientes · {state.appointments.length}{' '}
+                agendamentos · {state.expenses.length} despesas
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

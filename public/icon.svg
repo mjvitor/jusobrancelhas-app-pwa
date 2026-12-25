@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#9E5A5E"/>
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="none" stroke="#F8EDE9" stroke-opacity="0.35" stroke-width="6"/>
+  <path d="M138 198 C198 152, 294 148, 376 188 C326 176, 224 182, 148 214 Z" fill="#FCF9F8"/>
+  <text x="256" y="330" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="168" font-weight="600" letter-spacing="6" fill="#FCF9F8">JU</text>
+</svg>

@@ -1,0 +1,6 @@
+{
+  "name": "JU SOBRANCELHAS",
+  "description": "Aplicativo mobile-first para gestão de estúdio de Design de Sobrancelhas: clientes, ficha técnica, agendamentos, sinais, mensagens WhatsApp e financeiro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
