@@ -8,9 +8,15 @@ import type {
   StudioSettings,
 } from '../types';
 import {
+  checkWorkingHoursFit,
   formatDateBR,
-  getConflictingAppointments,
-  getDaySlotStatuses,
+  formatWeekdayShort,
+  getDayAvailability,
+  getDetailedConflicts,
+  getNormalizedWorkingShifts,
+  getSuggestedAlternativeTimes,
+  minutesToTime,
+  timeToMinutes,
 } from '../lib/utils';
 import {ModalSheet} from './ModalSheet';
 import {GoogleSignInButton} from './GoogleSignInButton';
@@ -68,8 +74,8 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const hasScheduleGrid =
-    settings.scheduleEnabled !== false && (settings.fixedSlots?.length || 0) > 0;
+  const normalizedShifts = useMemo(() => getNormalizedWorkingShifts(settings), [settings]);
+  const hasScheduleGrid = settings.scheduleEnabled !== false && normalizedShifts.length > 0;
 
   useEffect(() => {
     if (!mode || !appointment) return;
@@ -77,46 +83,100 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
     setReason('');
     setNewDate(appointment.date);
     setNewTime(appointment.time);
-    const fixedSlots = settings.fixedSlots ?? [];
-    setUseFlexibleTime(!hasScheduleGrid || !fixedSlots.includes(appointment.time));
+    const fit = checkWorkingHoursFit({
+      date: appointment.date,
+      time: appointment.time,
+      durationMinutes: appointment.durationMinutes,
+      settings,
+    });
+    setUseFlexibleTime(!hasScheduleGrid || !fit.fitsWithinWorkingHours);
     setConfirmConflictOverride(false);
     setSyncGoogleCalendar(Boolean(appointment.googleCalendarEventId));
     setIsSubmitting(false);
     setError('');
-  }, [mode, appointment, hasScheduleGrid, settings.fixedSlots]);
+  }, [mode, appointment, hasScheduleGrid, settings]);
 
   useEffect(() => {
     setConfirmConflictOverride(false);
   }, [newDate, newTime]);
 
-  const daySchedule = useMemo(() => {
-    if (!appointment || !newDate) return {isWorkingDay: true, slots: []};
-    return getDaySlotStatuses({
+  const dayAvailability = useMemo(() => {
+    if (!appointment || !newDate) {
+      return {
+        isWorkingDay: true,
+        shifts: [],
+        freeIntervals: [],
+        suggestedSlots: [],
+        bufferMinutes: 0,
+      };
+    }
+    return getDayAvailability({
       date: newDate,
       durationMinutes: appointment.durationMinutes,
       appointments,
-      clients,
       settings,
       excludeAppointmentId: appointment.id,
     });
-  }, [appointment, newDate, appointments, clients, settings]);
+  }, [appointment, newDate, appointments, settings]);
 
   const currentConflicts = useMemo(() => {
     if (mode !== 'reschedule' || !appointment || !newDate || !newTime) return [];
-    const conflicts = getConflictingAppointments({
+    return getDetailedConflicts({
       date: newDate,
       time: newTime,
       durationMinutes: appointment.durationMinutes,
       appointments,
+      clients,
       excludeAppointmentId: appointment.id,
+      bufferMinutes: settings.scheduleEnabled !== false ? settings.bufferMinutes || 0 : 0,
     });
-    const clientMap = new Map<string, string>();
-    for (const c of clients) clientMap.set(c.id, c.name);
-    return conflicts.map((apt) => ({
-      appointment: apt,
-      clientName: clientMap.get(apt.clientId) || 'Cliente',
-    }));
-  }, [mode, appointment, newDate, newTime, appointments, clients]);
+  }, [
+    mode,
+    appointment,
+    newDate,
+    newTime,
+    appointments,
+    clients,
+    settings.scheduleEnabled,
+    settings.bufferMinutes,
+  ]);
+
+  const workingHoursFit = useMemo(() => {
+    if (mode !== 'reschedule' || !appointment || !newDate || !newTime) {
+      return {isWorkingDay: true, fitsWithinWorkingHours: true};
+    }
+    return checkWorkingHoursFit({
+      date: newDate,
+      time: newTime,
+      durationMinutes: appointment.durationMinutes,
+      settings,
+    });
+  }, [mode, appointment, newDate, newTime, settings]);
+
+  const alternativeSuggestions = useMemo(() => {
+    if (mode !== 'reschedule' || !appointment || !newDate || !hasScheduleGrid) return [];
+    const needs = currentConflicts.length > 0 || !workingHoursFit.fitsWithinWorkingHours;
+    if (!needs) return [];
+    return getSuggestedAlternativeTimes({
+      date: newDate,
+      preferredTime: newTime,
+      durationMinutes: appointment.durationMinutes,
+      appointments,
+      settings,
+      excludeAppointmentId: appointment.id,
+      limit: 3,
+    });
+  }, [
+    mode,
+    appointment,
+    newDate,
+    newTime,
+    hasScheduleGrid,
+    currentConflicts.length,
+    workingHoursFit.fitsWithinWorkingHours,
+    appointments,
+    settings,
+  ]);
 
   if (!mode || !appointment) return null;
 
@@ -267,19 +327,20 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
                     const nextDate = e.target.value;
                     setNewDate(nextDate);
                     if (hasScheduleGrid && nextDate) {
-                      const nextStatus = getDaySlotStatuses({
+                      const nextAvail = getDayAvailability({
                         date: nextDate,
                         durationMinutes: appointment.durationMinutes,
                         appointments,
-                        clients,
                         settings,
                         excludeAppointmentId: appointment.id,
                       });
-                      if (!nextStatus.isWorkingDay) {
+                      if (!nextAvail.isWorkingDay) {
                         setUseFlexibleTime(true);
                       } else if (!useFlexibleTime) {
-                        const firstFree = nextStatus.slots.find((s) => s.available);
-                        if (firstFree) setNewTime(firstFree.time);
+                        const best =
+                          nextAvail.suggestedSlots.find((s) => s.isBestFit) ||
+                          nextAvail.suggestedSlots[0];
+                        if (best) setNewTime(best.time);
                       }
                     }
                   }}
@@ -290,20 +351,25 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
               {hasScheduleGrid ? (
                 <div>
                   <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
-                    Tipo de horário
+                    Escolha do horário
                   </span>
                   <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
                     <button
                       type="button"
                       onClick={() => {
                         setUseFlexibleTime(false);
-                        if (daySchedule.isWorkingDay) {
-                          const stillFree = daySchedule.slots.find(
-                            (s) => s.time === newTime && s.available
+                        if (
+                          dayAvailability.isWorkingDay &&
+                          dayAvailability.suggestedSlots.length > 0
+                        ) {
+                          const stillValid = dayAvailability.suggestedSlots.find(
+                            (s) => s.time === newTime
                           );
-                          if (!stillFree) {
-                            const firstFree = daySchedule.slots.find((s) => s.available);
-                            if (firstFree) setNewTime(firstFree.time);
+                          if (!stillValid) {
+                            const best =
+                              dayAvailability.suggestedSlots.find((s) => s.isBestFit) ||
+                              dayAvailability.suggestedSlots[0];
+                            if (best) setNewTime(best.time);
                           }
                         }
                       }}
@@ -313,7 +379,7 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
                           : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
-                      Grade fixa
+                      Sugeridos
                     </button>
                     <button
                       type="button"
@@ -373,11 +439,11 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                    <span>Horários na grade</span>
+                    <span>Sugeridos ({appointment.durationMinutes} min)</span>
                   </span>
                 </div>
 
-                {!daySchedule.isWorkingDay ? (
+                {!dayAvailability.isWorkingDay ? (
                   <button
                     type="button"
                     onClick={() => setUseFlexibleTime(true)}
@@ -385,33 +451,45 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
                   >
                     Dia fora da escala · Usar Horário flexível
                   </button>
+                ) : dayAvailability.suggestedSlots.length === 0 ? (
+                  <div className="text-xs text-[var(--text-muted)] space-y-2">
+                    <p>Sem espaço livre no turno para {appointment.durationMinutes} min neste dia.</p>
+                    <button
+                      type="button"
+                      onClick={() => setUseFlexibleTime(true)}
+                      className="min-h-[38px] px-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                    >
+                      Usar Horário flexível
+                    </button>
+                  </div>
                 ) : (
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-                    {daySchedule.slots.map((slot) => {
-                      const selected = newTime === slot.time && slot.available;
+                    {dayAvailability.suggestedSlots.map((slot) => {
+                      const selected = newTime === slot.time;
                       return (
                         <button
                           key={slot.time}
                           type="button"
-                          disabled={!slot.available}
                           onClick={() => setNewTime(slot.time)}
-                          className={`min-h-[42px] px-2 py-1 rounded-xl border flex flex-col items-center justify-center transition-colors ${
+                          className={`min-h-[46px] px-2 py-1 rounded-xl border flex flex-col items-center justify-center transition-colors cursor-pointer ${
                             selected
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold cursor-pointer'
-                              : slot.available
-                                ? 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)]/60 cursor-pointer'
-                                : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 text-[var(--text-muted)] opacity-60 cursor-not-allowed'
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold'
+                              : slot.isBestFit
+                                ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]/50 text-[var(--text-primary)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)]/60'
                           }`}
                         >
+                          <span className="font-numeric text-xs font-semibold">{slot.time}</span>
                           <span
-                            className={`font-numeric text-xs font-semibold ${
-                              !slot.available ? 'line-through' : ''
+                            className={`text-[10px] truncate max-w-full ${
+                              selected
+                                ? 'opacity-90'
+                                : slot.isBestFit
+                                  ? 'text-[var(--accent)] font-semibold'
+                                  : 'text-[var(--text-muted)]'
                             }`}
                           >
-                            {slot.time}
-                          </span>
-                          <span className="text-[10px]">
-                            {slot.available ? 'Livre' : 'Ocupado'}
+                            {slot.isBestFit ? 'Melhor' : `até ${slot.endTime}`}
                           </span>
                         </button>
                       );
@@ -421,22 +499,91 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
               </div>
             )}
 
+            {hasScheduleGrid &&
+              currentConflicts.length === 0 &&
+              !workingHoursFit.fitsWithinWorkingHours &&
+              workingHoursFit.overflowMessage && (
+                <div className="rounded-2xl border border-[var(--warning)]/35 bg-[var(--warning)]/8 p-3 space-y-2">
+                  <div className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
+                    <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">Fora do turno configurado</div>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        {workingHoursFit.overflowMessage}
+                      </p>
+                    </div>
+                  </div>
+                  {alternativeSuggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {alternativeSuggestions.map((alt) => (
+                        <button
+                          key={`${alt.date}_${alt.time}`}
+                          type="button"
+                          onClick={() => {
+                            setNewDate(alt.date);
+                            setNewTime(alt.time);
+                            setUseFlexibleTime(false);
+                          }}
+                          className="min-h-[34px] px-2.5 rounded-xl border border-[var(--accent)]/45 bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] tabular-nums cursor-pointer"
+                        >
+                          {alt.isSameDay
+                            ? `Usar ${alt.time}`
+                            : `${formatWeekdayShort(alt.date)} ${formatDateBR(alt.date).slice(0, 5)} · ${alt.time}`}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
             {currentConflicts.length > 0 && (
-              <div className="rounded-2xl border border-[var(--warning)]/45 bg-[var(--warning)]/10 p-3 space-y-2">
+              <div className="rounded-2xl border border-[var(--warning)]/45 bg-[var(--warning)]/10 p-3 space-y-2.5">
                 <div className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
                   <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
                   <div>
                     <div className="font-semibold">Conflito de horário detectado</div>
                     <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                      Já marcado:{' '}
+                      Compromete:{' '}
                       {currentConflicts
-                        .map((c) => `${c.clientName} (${c.appointment.time})`)
+                        .map((c) => {
+                          const cEnd = minutesToTime(
+                            timeToMinutes(c.appointment.time) +
+                              Math.max(15, c.appointment.durationMinutes || 45)
+                          );
+                          return `${c.clientName} (${c.appointment.time}–${cEnd})`;
+                        })
                         .join(', ')}
                       .
                     </p>
                   </div>
                 </div>
-                <label className="flex items-start gap-2.5 pt-1 border-t border-[var(--warning)]/25 cursor-pointer select-none">
+                {alternativeSuggestions.length > 0 && (
+                  <div className="space-y-1 pt-1.5 border-t border-[var(--warning)]/25">
+                    <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                      Sugestões livres:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {alternativeSuggestions.map((alt) => (
+                        <button
+                          key={`${alt.date}_${alt.time}`}
+                          type="button"
+                          onClick={() => {
+                            setNewDate(alt.date);
+                            setNewTime(alt.time);
+                            setUseFlexibleTime(false);
+                            setError('');
+                          }}
+                          className="min-h-[36px] px-2.5 rounded-xl border border-[var(--accent)]/50 bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] tabular-nums cursor-pointer"
+                        >
+                          {alt.isSameDay
+                            ? `Usar ${alt.time} (${alt.time}–${alt.endTime})`
+                            : `${formatWeekdayShort(alt.date)} ${formatDateBR(alt.date).slice(0, 5)} · ${alt.time}`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <label className="flex items-start gap-2.5 pt-1.5 border-t border-[var(--warning)]/25 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={confirmConflictOverride}

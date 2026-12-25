@@ -79,17 +79,32 @@ export function getDayOfWeek(dateKey: string): number {
   return new Date(y, (m || 1) - 1, d || 1).getDay();
 }
 
+export interface AppointmentConflict {
+  appointment: Appointment;
+  clientName: string;
+  type: 'overlap' | 'buffer';
+}
+
 export function getConflictingAppointments(params: {
   date: string;
   time: string;
   durationMinutes: number;
   appointments: Appointment[];
   excludeAppointmentId?: string;
+  bufferMinutes?: number;
 }): Appointment[] {
-  const {date, time, durationMinutes, appointments, excludeAppointmentId} = params;
+  const {
+    date,
+    time,
+    durationMinutes,
+    appointments,
+    excludeAppointmentId,
+    bufferMinutes = 0,
+  } = params;
   if (!date || !time) return [];
   const startA = timeToMinutes(time);
   const endA = startA + Math.max(15, durationMinutes || 45);
+  const buf = Math.max(0, bufferMinutes || 0);
 
   return appointments
     .filter((apt) => {
@@ -98,52 +113,410 @@ export function getConflictingAppointments(params: {
       if (apt.date !== date) return false;
       const startB = timeToMinutes(apt.time);
       const endB = startB + Math.max(15, apt.durationMinutes || 45);
-      return startA < endB && startB < endA;
+      return startA < endB + buf && startB < endA + buf;
     })
     .sort((a, b) => a.time.localeCompare(b.time));
 }
 
-export interface DaySlotStatus {
-  time: string;
-  available: boolean;
-  conflicts: {appointment: Appointment; clientName: string}[];
-}
-
-export function getDaySlotStatuses(params: {
+export function getDetailedConflicts(params: {
   date: string;
+  time: string;
   durationMinutes: number;
   appointments: Appointment[];
   clients: Client[];
-  settings: StudioSettings;
   excludeAppointmentId?: string;
-}): {isWorkingDay: boolean; slots: DaySlotStatus[]} {
-  const {date, durationMinutes, appointments, clients, settings, excludeAppointmentId} = params;
-  const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
-  const fixedSlots = [...(settings.fixedSlots ?? [])].sort();
-  const isWorkingDay = workingDays.includes(getDayOfWeek(date));
+  bufferMinutes?: number;
+}): AppointmentConflict[] {
+  const {
+    date,
+    time,
+    durationMinutes,
+    appointments,
+    clients,
+    excludeAppointmentId,
+    bufferMinutes = 0,
+  } = params;
+  if (!date || !time) return [];
+  const startA = timeToMinutes(time);
+  const endA = startA + Math.max(15, durationMinutes || 45);
+  const buf = Math.max(0, bufferMinutes || 0);
 
   const clientMap = new Map<string, string>();
   for (const c of clients) clientMap.set(c.id, c.name);
 
-  const slots: DaySlotStatus[] = fixedSlots.map((slotTime) => {
-    const conflicts = getConflictingAppointments({
-      date,
-      time: slotTime,
-      durationMinutes,
-      appointments,
-      excludeAppointmentId,
-    }).map((apt) => ({
-      appointment: apt,
-      clientName: clientMap.get(apt.clientId) || 'Cliente',
-    }));
+  return appointments
+    .filter((apt) => {
+      if (apt.status === 'cancelled') return false;
+      if (excludeAppointmentId && apt.id === excludeAppointmentId) return false;
+      if (apt.date !== date) return false;
+      const startB = timeToMinutes(apt.time);
+      const endB = startB + Math.max(15, apt.durationMinutes || 45);
+      return startA < endB + buf && startB < endA + buf;
+    })
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map((apt) => {
+      const startB = timeToMinutes(apt.time);
+      const endB = startB + Math.max(15, apt.durationMinutes || 45);
+      const isDirectOverlap = startA < endB && startB < endA;
+      return {
+        appointment: apt,
+        clientName: clientMap.get(apt.clientId) || 'Cliente',
+        type: isDirectOverlap ? 'overlap' : 'buffer',
+      };
+    });
+}
+
+export interface FreeInterval {
+  start: string;
+  end: string;
+  startMin: number;
+  endMin: number;
+  durationMinutes: number;
+}
+
+export interface SuggestedSlot {
+  time: string;
+  endTime: string;
+  startMin: number;
+  endMin: number;
+  isBestFit: boolean;
+  fitLabel?: string;
+}
+
+export interface WorkingHoursFitResult {
+  isWorkingDay: boolean;
+  fitsWithinWorkingHours: boolean;
+  overflowMessage?: string;
+}
+
+export function getNormalizedWorkingShifts(
+  settings: StudioSettings
+): {startMin: number; endMin: number; start: string; end: string}[] {
+  const raw = (settings.workingHours ?? [])
+    .filter((r) => /^\d{2}:\d{2}$/.test(r.start) && /^\d{2}:\d{2}$/.test(r.end))
+    .map((r) => ({startMin: timeToMinutes(r.start), endMin: timeToMinutes(r.end)}))
+    .filter((r) => r.endMin > r.startMin)
+    .sort((a, b) => a.startMin - b.startMin);
+
+  if (raw.length === 0) return [];
+  const merged: {startMin: number; endMin: number}[] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (raw[i].startMin <= prev.endMin) {
+      prev.endMin = Math.max(prev.endMin, raw[i].endMin);
+    } else {
+      merged.push(raw[i]);
+    }
+  }
+  return merged.map((m) => ({
+    ...m,
+    start: minutesToTime(m.startMin),
+    end: minutesToTime(m.endMin),
+  }));
+}
+
+export function checkWorkingHoursFit(params: {
+  date: string;
+  time: string;
+  durationMinutes: number;
+  settings: StudioSettings;
+}): WorkingHoursFitResult {
+  const {date, time, durationMinutes, settings} = params;
+  const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
+  const isWorkingDay = workingDays.includes(getDayOfWeek(date));
+  const shifts = getNormalizedWorkingShifts(settings);
+
+  if (!isWorkingDay) {
     return {
-      time: slotTime,
-      available: conflicts.length === 0,
-      conflicts,
+      isWorkingDay: false,
+      fitsWithinWorkingHours: false,
+      overflowMessage: 'Esta data está fora dos dias padrão de atendimento.',
     };
+  }
+  if (!time || shifts.length === 0) {
+    return {isWorkingDay: true, fitsWithinWorkingHours: true};
+  }
+
+  const startMin = timeToMinutes(time);
+  const endMin = startMin + Math.max(15, durationMinutes || 45);
+
+  const containingShift = shifts.find((s) => startMin >= s.startMin && endMin <= s.endMin);
+  if (containingShift) {
+    return {isWorkingDay: true, fitsWithinWorkingHours: true};
+  }
+
+  const startedInsideShift = shifts.find((s) => startMin >= s.startMin && startMin < s.endMin);
+  if (startedInsideShift) {
+    return {
+      isWorkingDay: true,
+      fitsWithinWorkingHours: false,
+      overflowMessage: `Termina às ${minutesToTime(endMin)}, ultrapassando o fim do turno (${startedInsideShift.end}).`,
+    };
+  }
+
+  const shiftsLabel = shifts.map((s) => `${s.start}–${s.end}`).join(' e ');
+  return {
+    isWorkingDay: true,
+    fitsWithinWorkingHours: false,
+    overflowMessage: `Horário fora do expediente configurado (${shiftsLabel}).`,
+  };
+}
+
+export interface DayAvailability {
+  isWorkingDay: boolean;
+  shifts: {startMin: number; endMin: number; start: string; end: string}[];
+  freeIntervals: FreeInterval[];
+  suggestedSlots: SuggestedSlot[];
+  bufferMinutes: number;
+}
+
+export function getDayAvailability(params: {
+  date: string;
+  durationMinutes: number;
+  appointments: Appointment[];
+  settings: StudioSettings;
+  excludeAppointmentId?: string;
+}): DayAvailability {
+  const {date, durationMinutes, appointments, settings, excludeAppointmentId} = params;
+  const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
+  const isWorkingDay = workingDays.includes(getDayOfWeek(date));
+  const shifts = getNormalizedWorkingShifts(settings);
+  const buffer = Math.max(0, settings.bufferMinutes || 0);
+  const serviceDur = Math.max(15, durationMinutes || 45);
+  const minCatalogDur = Math.max(
+    15,
+    settings.services.reduce(
+      (min, s) => Math.min(min, s.durationMinutes || 30),
+      settings.services[0]?.durationMinutes || 30
+    )
+  );
+
+  if (!isWorkingDay || shifts.length === 0) {
+    return {
+      isWorkingDay,
+      shifts,
+      freeIntervals: [],
+      suggestedSlots: [],
+      bufferMinutes: buffer,
+    };
+  }
+
+  // Busy appointments on this date (excluding cancelled and the edited appointment)
+  const busyBlocks = appointments
+    .filter((apt) => {
+      if (apt.status === 'cancelled') return false;
+      if (excludeAppointmentId && apt.id === excludeAppointmentId) return false;
+      return apt.date === date;
+    })
+    .map((apt) => {
+      const s = timeToMinutes(apt.time);
+      const e = s + Math.max(15, apt.durationMinutes || 45);
+      return {startMin: s - buffer, endMin: e + buffer};
+    })
+    .sort((a, b) => a.startMin - b.startMin);
+
+  // Subtract busy blocks from each working shift to get exact free intervals
+  const freeIntervals: FreeInterval[] = [];
+  for (const shift of shifts) {
+    let cursor = shift.startMin;
+    for (const busy of busyBlocks) {
+      if (busy.endMin <= cursor) continue;
+      if (busy.startMin >= shift.endMin) break;
+      if (busy.startMin > cursor) {
+        const segEnd = Math.min(busy.startMin, shift.endMin);
+        if (segEnd - cursor >= 15) {
+          freeIntervals.push({
+            start: minutesToTime(cursor),
+            end: minutesToTime(segEnd),
+            startMin: cursor,
+            endMin: segEnd,
+            durationMinutes: segEnd - cursor,
+          });
+        }
+      }
+      cursor = Math.max(cursor, busy.endMin);
+    }
+    if (cursor < shift.endMin && shift.endMin - cursor >= 15) {
+      freeIntervals.push({
+        start: minutesToTime(cursor),
+        end: minutesToTime(shift.endMin),
+        startMin: cursor,
+        endMin: shift.endMin,
+        durationMinutes: shift.endMin - cursor,
+      });
+    }
+  }
+
+  // Generate smart candidate start times inside each free interval where serviceDur fits
+  interface ScoredSlot extends SuggestedSlot {
+    score: number;
+  }
+  const scoredCandidates: ScoredSlot[] = [];
+
+  for (const gap of freeIntervals) {
+    if (gap.durationMinutes < serviceDur) continue;
+    const latestStart = gap.endMin - serviceDur;
+    const startSet = new Set<number>();
+
+    // Always offer exact flush-start (zero dead time before)
+    startSet.add(gap.startMin);
+
+    // Step through intermediate clean times (15-min steps for tight gaps, 30-min steps for wide gaps)
+    const step = gap.durationMinutes <= 90 ? 15 : 30;
+    const firstRounded = Math.ceil((gap.startMin + 1) / step) * step;
+    for (let t = firstRounded; t <= latestStart; t += step) {
+      if (t - gap.startMin >= 15) {
+        startSet.add(t);
+      }
+    }
+
+    // Also include flush-end if it creates a zero-waste finish against the next booking/shift end
+    if (latestStart > gap.startMin && !startSet.has(latestStart)) {
+      const remFromStart = latestStart - gap.startMin;
+      if (remFromStart >= minCatalogDur || latestStart % 15 === 0) {
+        startSet.add(latestStart);
+      }
+    }
+
+    const sortedStarts = Array.from(startSet).sort((a, b) => a - b);
+    for (const sMin of sortedStarts) {
+      const eMin = sMin + serviceDur;
+      const beforeGap = sMin - gap.startMin;
+      const afterGap = gap.endMin - eMin;
+
+      let score = 0;
+      let fitLabel: string | undefined;
+
+      if (beforeGap === 0 && afterGap === 0) {
+        score = 100;
+        fitLabel = 'Encaixe exato';
+      } else if (beforeGap === 0) {
+        // Starts immediately at shift start or right after previous client
+        score = afterGap >= minCatalogDur ? 90 : 75;
+        fitLabel = 'Melhor encaixe';
+      } else if (afterGap === 0) {
+        score = beforeGap >= minCatalogDur ? 85 : 70;
+        fitLabel = 'Fecha o intervalo';
+      } else {
+        // Penalize leaving awkward unusable slivers on either side
+        const badBefore = beforeGap > 0 && beforeGap < minCatalogDur;
+        const badAfter = afterGap > 0 && afterGap < minCatalogDur;
+        score = 50 - (badBefore ? 20 : 0) - (badAfter ? 20 : 0);
+      }
+
+      scoredCandidates.push({
+        time: minutesToTime(sMin),
+        endTime: minutesToTime(eMin),
+        startMin: sMin,
+        endMin: eMin,
+        isBestFit: false,
+        fitLabel,
+        score,
+      });
+    }
+  }
+
+  // Highlight up to 2 top best-fit slots (score >= 85)
+  const topBest = [...scoredCandidates]
+    .filter((c) => c.score >= 85)
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.startMin - b.startMin))
+    .slice(0, 2);
+  const bestSet = new Set(topBest.map((c) => c.time));
+
+  const suggestedSlots: SuggestedSlot[] = scoredCandidates
+    .sort((a, b) => a.startMin - b.startMin)
+    .map(({score: _score, ...slot}) => ({
+      ...slot,
+      isBestFit: bestSet.has(slot.time),
+      fitLabel: bestSet.has(slot.time) ? slot.fitLabel : undefined,
+    }));
+
+  return {
+    isWorkingDay,
+    shifts,
+    freeIntervals,
+    suggestedSlots,
+    bufferMinutes: buffer,
+  };
+}
+
+export interface AlternativeTimeSuggestion {
+  date: string;
+  time: string;
+  endTime: string;
+  isSameDay: boolean;
+  isBestFit: boolean;
+}
+
+export function getSuggestedAlternativeTimes(params: {
+  date: string;
+  preferredTime: string;
+  durationMinutes: number;
+  appointments: Appointment[];
+  settings: StudioSettings;
+  excludeAppointmentId?: string;
+  limit?: number;
+}): AlternativeTimeSuggestion[] {
+  const {
+    date,
+    preferredTime,
+    durationMinutes,
+    appointments,
+    settings,
+    excludeAppointmentId,
+    limit = 3,
+  } = params;
+  const targetMin = timeToMinutes(preferredTime || '13:00');
+  const sameDay = getDayAvailability({
+    date,
+    durationMinutes,
+    appointments,
+    settings,
+    excludeAppointmentId,
   });
 
-  return {isWorkingDay, slots};
+  if (sameDay.suggestedSlots.length > 0) {
+    return [...sameDay.suggestedSlots]
+      .sort((a, b) => {
+        const distA = Math.abs(a.startMin - targetMin);
+        const distB = Math.abs(b.startMin - targetMin);
+        if (distA !== distB) return distA - distB;
+        if (a.isBestFit !== b.isBestFit) return a.isBestFit ? -1 : 1;
+        return a.startMin - b.startMin;
+      })
+      .slice(0, limit)
+      .map((s) => ({
+        date,
+        time: s.time,
+        endTime: s.endTime,
+        isSameDay: true,
+        isBestFit: s.isBestFit,
+      }));
+  }
+
+  // If no free slots remain on this date, find the earliest openings in the next 7 days
+  const nextSuggestions: AlternativeTimeSuggestion[] = [];
+  for (let offset = 1; offset <= 7 && nextSuggestions.length < limit; offset++) {
+    const nextDate = addDays(date, offset);
+    const avail = getDayAvailability({
+      date: nextDate,
+      durationMinutes,
+      appointments,
+      settings,
+      excludeAppointmentId,
+    });
+    if (avail.suggestedSlots.length > 0) {
+      const pick = avail.suggestedSlots.find((s) => s.isBestFit) || avail.suggestedSlots[0];
+      nextSuggestions.push({
+        date: nextDate,
+        time: pick.time,
+        endTime: pick.endTime,
+        isSameDay: false,
+        isBestFit: pick.isBestFit,
+      });
+    }
+  }
+  return nextSuggestions;
 }
 
 export function sanitizePhoneForWhatsApp(phone: string): string {

@@ -39,7 +39,11 @@ export function createDefaultSettings(): StudioSettings {
     ],
     scheduleEnabled: true,
     workingDays: [2, 3, 4, 5, 6],
-    fixedSlots: ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00', '18:00'],
+    workingHours: [
+      {id: 'shift_manha', start: '09:00', end: '12:00'},
+      {id: 'shift_tarde', start: '13:30', end: '18:00'},
+    ],
+    bufferMinutes: 0,
     paymentMethods: ['Pix', 'Dinheiro', 'Cartão de Crédito', 'Cartão de Débito'],
     expenseCategories: [
       'Insumos (Henna/Pinças)',

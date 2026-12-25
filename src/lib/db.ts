@@ -74,15 +74,32 @@ function normalizeState(raw: unknown): StudioState | null {
             )
           ).sort((a, b) => a - b)
         : defaults.workingDays,
-      fixedSlots: Array.isArray(candidate.settings?.fixedSlots)
-        ? Array.from(
-            new Set(
-              candidate.settings.fixedSlots.filter(
-                (t): t is string => typeof t === 'string' && /^\d{2}:\d{2}$/.test(t)
+      workingHours:
+        Array.isArray(candidate.settings?.workingHours) &&
+        candidate.settings.workingHours.length > 0
+          ? candidate.settings.workingHours
+              .filter(
+                (r): r is {id: string; start: string; end: string} =>
+                  Boolean(r) &&
+                  typeof r.start === 'string' &&
+                  typeof r.end === 'string' &&
+                  /^\d{2}:\d{2}$/.test(r.start) &&
+                  /^\d{2}:\d{2}$/.test(r.end) &&
+                  r.start < r.end
               )
-            )
-          ).sort()
-        : defaults.fixedSlots,
+              .map((r, idx) => ({
+                id: r.id || `shift_${idx}`,
+                start: r.start,
+                end: r.end,
+              }))
+              .sort((a, b) => a.start.localeCompare(b.start))
+          : defaults.workingHours,
+      bufferMinutes:
+        typeof candidate.settings?.bufferMinutes === 'number' &&
+        candidate.settings.bufferMinutes >= 0 &&
+        candidate.settings.bufferMinutes <= 60
+          ? Math.round(candidate.settings.bufferMinutes)
+          : defaults.bufferMinutes,
       paymentMethods:
         candidate.settings?.paymentMethods && candidate.settings.paymentMethods.length > 0
           ? candidate.settings.paymentMethods

@@ -33,7 +33,8 @@ import {
   formatDateBR,
   formatWeekdayFull,
   formatWeekdayShort,
-  getDaySlotStatuses,
+  getDayAvailability,
+  getNormalizedWorkingShifts,
   getRemainingAmount,
   toDateKey,
 } from '../lib/utils';
@@ -217,39 +218,46 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     stripRef.current.scrollBy({left: dir * 210, behavior: 'smooth'});
   };
 
-  const hasScheduleGrid =
-    settings.scheduleEnabled !== false && (settings.fixedSlots?.length || 0) > 0;
+  const normalizedShifts = useMemo(() => getNormalizedWorkingShifts(settings), [settings]);
+  const hasScheduleGrid = settings.scheduleEnabled !== false && normalizedShifts.length > 0;
 
-  const selectedDaySchedule = useMemo(() => {
+  const selectedDayAvailability = useMemo(() => {
     if (!hasScheduleGrid) return null;
-    const defaultDuration = settings.services[0]?.durationMinutes || 45;
-    return getDaySlotStatuses({
+    const minDuration = Math.max(
+      15,
+      settings.services.reduce(
+        (min, s) => Math.min(min, s.durationMinutes || 30),
+        settings.services[0]?.durationMinutes || 30
+      )
+    );
+    return getDayAvailability({
       date: selectedDate,
-      durationMinutes: defaultDuration,
+      durationMinutes: minDuration,
       appointments,
-      clients,
       settings,
     });
-  }, [hasScheduleGrid, selectedDate, appointments, clients, settings]);
+  }, [hasScheduleGrid, selectedDate, appointments, settings]);
 
-  const freeSlotsForSelectedDay = useMemo(
+  const freeIntervalsForSelectedDay = useMemo(
     () =>
-      selectedDaySchedule && selectedDaySchedule.isWorkingDay
-        ? selectedDaySchedule.slots.filter((s) => s.available)
+      selectedDayAvailability && selectedDayAvailability.isWorkingDay
+        ? selectedDayAvailability.freeIntervals
         : [],
-    [selectedDaySchedule]
+    [selectedDayAvailability]
   );
 
   const handleCopyFreeSlots = async () => {
-    if (freeSlotsForSelectedDay.length === 0) return;
+    if (freeIntervalsForSelectedDay.length === 0) return;
     const dayLabel = `${formatWeekdayFull(selectedDate)} (${formatDateBR(selectedDate)})`;
-    const times = freeSlotsForSelectedDay.map((s) => s.time).join(', ');
-    const text = `Horários livres para ${dayLabel}: ${times}. Qual fica melhor para você?`;
+    const rangesText = freeIntervalsForSelectedDay
+      .map((g) => `das ${g.start} às ${g.end}`)
+      .join(', ');
+    const text = `Horários livres para ${dayLabel}: ${rangesText}. Qual fica melhor para você?`;
     try {
       await navigator.clipboard.writeText(text);
-      onNotify('Horários livres copiados para colar no WhatsApp!');
+      onNotify('Intervalos livres copiados para colar no WhatsApp!');
     } catch {
-      onNotify(`Livres: ${times}`);
+      onNotify(`Livres: ${rangesText}`);
     }
   };
 
@@ -583,26 +591,26 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           </div>
         )}
 
-        {/* Free Slots Quick Bar (Por Dia) */}
-        {filter === 'day' && selectedDaySchedule && (
+        {/* Free Windows Quick Bar (Por Dia) */}
+        {filter === 'day' && selectedDayAvailability && (
           <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setShowFreeSlots((prev) => !prev)}
-                className="flex items-center gap-2 text-left min-h-[36px] cursor-pointer"
+                className="flex items-center gap-2 text-left min-h-[36px] cursor-pointer min-w-0"
               >
                 <Clock className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                <span className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
-                  {!selectedDaySchedule.isWorkingDay
-                    ? 'Dia fora da escala padrão (somente encaixes)'
-                    : freeSlotsForSelectedDay.length > 0
-                      ? `${freeSlotsForSelectedDay.length} horário${freeSlotsForSelectedDay.length === 1 ? '' : 's'} livre${freeSlotsForSelectedDay.length === 1 ? '' : 's'} na grade`
-                      : 'Todos os horários fixos preenchidos'}
+                <span className="text-xs font-semibold text-[var(--text-primary)] tabular-nums truncate">
+                  {!selectedDayAvailability.isWorkingDay
+                    ? 'Dia fora do expediente (somente encaixes)'
+                    : freeIntervalsForSelectedDay.length > 0
+                      ? `Livre: ${freeIntervalsForSelectedDay.map((g) => `${g.start}–${g.end}`).join(' · ')}`
+                      : 'Expediente totalmente preenchido'}
                 </span>
-                {selectedDaySchedule.isWorkingDay && freeSlotsForSelectedDay.length > 0 && (
+                {selectedDayAvailability.isWorkingDay && freeIntervalsForSelectedDay.length > 0 && (
                   <ChevronDown
-                    className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${
+                    className={`w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 transition-transform ${
                       showFreeSlots ? 'rotate-180' : ''
                     }`}
                   />
@@ -610,7 +618,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               </button>
 
               <div className="flex items-center gap-2 flex-wrap">
-                {selectedDaySchedule.isWorkingDay && freeSlotsForSelectedDay.length > 0 && (
+                {selectedDayAvailability.isWorkingDay && freeIntervalsForSelectedDay.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -634,21 +642,27 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             </div>
 
             {showFreeSlots &&
-              selectedDaySchedule.isWorkingDay &&
-              freeSlotsForSelectedDay.length > 0 && (
+              selectedDayAvailability.isWorkingDay &&
+              selectedDayAvailability.suggestedSlots.length > 0 && (
                 <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    Toque em um horário livre para agendar direto nele:
+                    Toque em um horário disponível para abrir o agendamento nele (ajustado pela
+                    duração do serviço):
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {freeSlotsForSelectedDay.map((slot) => (
+                    {selectedDayAvailability.suggestedSlots.map((slot) => (
                       <button
                         key={slot.time}
                         type="button"
                         onClick={() => onNewAppointment(selectedDate, slot.time)}
-                        className="min-h-[38px] px-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] text-xs font-numeric font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                        className={`min-h-[38px] px-3 rounded-xl border text-xs font-numeric font-semibold transition-colors cursor-pointer ${
+                          slot.isBestFit
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]/70 text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-ink)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)]/60'
+                        }`}
                       >
                         {slot.time}
+                        {slot.isBestFit ? ' ★' : ''}
                       </button>
                     ))}
                   </div>

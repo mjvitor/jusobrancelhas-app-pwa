@@ -113,8 +113,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pkgTplPrice, setPkgTplPrice] = useState('');
   const [editingPkgTplId, setEditingPkgTplId] = useState<string | null>(null);
 
-  // Schedule slot input
-  const [newSlotTime, setNewSlotTime] = useState('09:00');
+  // New working hours shift inputs
+  const [newShiftStart, setNewShiftStart] = useState('13:00');
+  const [newShiftEnd, setNewShiftEnd] = useState('17:00');
 
   // Confirmations
   const [confirmClear, setConfirmClear] = useState(false);
@@ -131,7 +132,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const packagesEnabled = settings.packagesEnabled !== false;
   const scheduleEnabled = settings.scheduleEnabled !== false;
   const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
-  const fixedSlots = [...(settings.fixedSlots ?? [])].sort();
+  const workingHours = [...(settings.workingHours ?? [])].sort((a, b) =>
+    a.start.localeCompare(b.start)
+  );
+  const bufferMinutes = settings.bufferMinutes ?? 0;
 
   const patchSettings = (partial: Partial<StudioSettings>) => {
     onUpdateSettings({...settings, ...partial});
@@ -225,7 +229,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onNotify('Modelo de pacote removido.');
   };
 
-  // Schedule Grid CRUD
+  // Working Hours CRUD
   const toggleWorkingDay = (dayIdx: number) => {
     const next = workingDays.includes(dayIdx)
       ? workingDays.filter((d) => d !== dayIdx)
@@ -233,49 +237,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     patchSettings({workingDays: next});
   };
 
-  const handleAddFixedSlot = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^\d{2}:\d{2}$/.test(newSlotTime)) return;
-    if (fixedSlots.includes(newSlotTime)) {
-      onNotify(`O horário ${newSlotTime} já está na grade.`);
+  const handleUpdateShift = (id: string, field: 'start' | 'end', value: string) => {
+    if (!/^\d{2}:\d{2}$/.test(value)) return;
+    const target = workingHours.find((r) => r.id === id);
+    if (!target) return;
+    const nextStart = field === 'start' ? value : target.start;
+    const nextEnd = field === 'end' ? value : target.end;
+    if (nextStart >= nextEnd) {
+      onNotify('O horário final do turno deve ser maior que o horário inicial.');
       return;
     }
-    const next = [...fixedSlots, newSlotTime].sort();
-    patchSettings({fixedSlots: next});
-    onNotify(`Horário ${newSlotTime} adicionado à grade.`);
+    const next = workingHours
+      .map((r) => (r.id === id ? {...r, start: nextStart, end: nextEnd} : r))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    patchSettings({workingHours: next});
   };
 
-  const removeFixedSlot = (slot: string) => {
-    patchSettings({fixedSlots: fixedSlots.filter((s) => s !== slot)});
+  const handleAddShift = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{2}:\d{2}$/.test(newShiftStart) || !/^\d{2}:\d{2}$/.test(newShiftEnd)) return;
+    if (newShiftStart >= newShiftEnd) {
+      onNotify('O horário final precisa ser maior que o horário inicial.');
+      return;
+    }
+    const next = [
+      ...workingHours,
+      {id: generateId('shift'), start: newShiftStart, end: newShiftEnd},
+    ].sort((a, b) => a.start.localeCompare(b.start));
+    patchSettings({workingHours: next});
+    onNotify(`Turno ${newShiftStart} às ${newShiftEnd} adicionado.`);
   };
 
-  const applySlotPreset = (preset: 'hourly' | 'halfhour') => {
-    const generated =
-      preset === 'hourly'
-        ? ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00', '18:00']
-        : [
-            '09:00',
-            '09:30',
-            '10:00',
-            '10:30',
-            '11:00',
-            '11:30',
-            '14:00',
-            '14:30',
-            '15:00',
-            '15:30',
-            '16:00',
-            '16:30',
-            '17:00',
-            '17:30',
-            '18:00',
-          ];
-    patchSettings({fixedSlots: generated});
-    onNotify(
-      preset === 'hourly'
-        ? 'Grade padrão (1h em 1h) aplicada.'
-        : 'Grade padrão (30 em 30 min) aplicada.'
-    );
+  const removeShift = (id: string) => {
+    if (workingHours.length <= 1) {
+      onNotify('Mantenha pelo menos um turno de funcionamento (ou desative a escala acima).');
+      return;
+    }
+    patchSettings({workingHours: workingHours.filter((r) => r.id !== id)});
+  };
+
+  const applyWorkingHoursPreset = (preset: 'afternoon' | 'full' | 'split') => {
+    const presets = {
+      afternoon: [{id: 'shift_tarde', start: '13:00', end: '17:00'}],
+      full: [{id: 'shift_integral', start: '09:00', end: '18:00'}],
+      split: [
+        {id: 'shift_manha', start: '09:00', end: '12:00'},
+        {id: 'shift_tarde', start: '13:30', end: '18:00'},
+      ],
+    };
+    const labels = {
+      afternoon: 'Turno 13:00 às 17:00 aplicado.',
+      full: 'Turno contínuo 09:00 às 18:00 aplicado.',
+      split: 'Turnos Manhã (09:00–12:00) e Tarde (13:30–18:00) aplicados.',
+    };
+    patchSettings({workingHours: presets[preset]});
+    onNotify(labels[preset]);
   };
 
   // Payment Methods CRUD
@@ -1149,12 +1165,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {/* Right Column: Schedule Grid + Loyalty + Payment Methods + Expense Categories */}
           <div className="space-y-5">
-            {/* Horários de Atendimento (Grade Fixa) */}
+            {/* Horário de Funcionamento Inteligente */}
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
                   <Clock className="w-5 h-5 text-[var(--accent)] shrink-0" />
-                  <span>Horários de Atendimento</span>
+                  <span>Horário de Funcionamento</span>
                 </h2>
                 <button
                   type="button"
@@ -1165,8 +1181,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     patchSettings({scheduleEnabled: nextEnabled});
                     onNotify(
                       nextEnabled
-                        ? 'Grade de horários ativada.'
-                        : 'Grade de horários desativada.'
+                        ? 'Horário de funcionamento ativado.'
+                        : 'Horário de funcionamento desativado.'
                     );
                   }}
                   className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
@@ -1191,9 +1207,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {scheduleEnabled ? (
                 <div className="space-y-4">
                   <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                    Defina os dias de atendimento e os horários fixos padrão. Horários já agendados
-                    ficam bloqueados automaticamente, e você sempre poderá usar um{' '}
-                    <strong>encaixe fora da grade</strong> quando precisar.
+                    Cadastre apenas seus dias e turnos de atendimento. O app calcula os intervalos
+                    livres e sugere o <strong>melhor encaixe</strong> conforme a duração de cada
+                    serviço — sem sobrepor horários.
                   </p>
 
                   {/* Dias da semana */}
@@ -1230,81 +1246,143 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Adicionar horário fixo */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                  {/* Turnos de funcionamento */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                        Horários fixos ({fixedSlots.length})
+                        Turnos de funcionamento ({workingHours.length})
                       </span>
                       <div className="flex items-center gap-2 text-[11px]">
                         <button
                           type="button"
-                          onClick={() => applySlotPreset('hourly')}
+                          onClick={() => applyWorkingHoursPreset('afternoon')}
                           className="text-[var(--accent)] hover:underline cursor-pointer"
                         >
-                          1h em 1h
+                          13h–17h
                         </button>
                         <span className="text-[var(--text-muted)]">·</span>
                         <button
                           type="button"
-                          onClick={() => applySlotPreset('halfhour')}
+                          onClick={() => applyWorkingHoursPreset('split')}
                           className="text-[var(--accent)] hover:underline cursor-pointer"
                         >
-                          30 em 30 min
+                          Manhã e Tarde
+                        </button>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <button
+                          type="button"
+                          onClick={() => applyWorkingHoursPreset('full')}
+                          className="text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          09h–18h
                         </button>
                       </div>
                     </div>
 
-                    <form onSubmit={handleAddFixedSlot} className="flex items-center gap-2">
+                    <div className="space-y-2">
+                      {workingHours.map((shift, idx) => (
+                        <div
+                          key={shift.id}
+                          className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 flex items-center gap-2"
+                        >
+                          <span className="text-[11px] font-semibold text-[var(--text-muted)] shrink-0 px-1">
+                            Turno {idx + 1}
+                          </span>
+                          <input
+                            type="time"
+                            aria-label={`Início do turno ${idx + 1}`}
+                            value={shift.start}
+                            onChange={(e) => handleUpdateShift(shift.id, 'start', e.target.value)}
+                            className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-numeric font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                          />
+                          <span className="text-xs text-[var(--text-muted)] shrink-0">às</span>
+                          <input
+                            type="time"
+                            aria-label={`Fim do turno ${idx + 1}`}
+                            value={shift.end}
+                            onChange={(e) => handleUpdateShift(shift.id, 'end', e.target.value)}
+                            className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-numeric font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                          />
+                          {workingHours.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeShift(shift.id)}
+                              aria-label={`Remover turno ${idx + 1}`}
+                              className="min-h-[38px] min-w-[38px] rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Adicionar novo turno (ex: dividir manhã e tarde) */}
+                    <form
+                      onSubmit={handleAddShift}
+                      className="rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--bg-canvas)]/60 p-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2"
+                    >
                       <input
                         type="time"
                         required
-                        aria-label="Novo horário fixo"
-                        value={newSlotTime}
-                        onChange={(e) => setNewSlotTime(e.target.value)}
-                        className="flex-1 min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                        aria-label="Início do novo turno"
+                        value={newShiftStart}
+                        onChange={(e) => setNewShiftStart(e.target.value)}
+                        className="flex-1 min-w-[100px] min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <span className="text-xs text-[var(--text-muted)] shrink-0">às</span>
+                      <input
+                        type="time"
+                        required
+                        aria-label="Fim do novo turno"
+                        value={newShiftEnd}
+                        onChange={(e) => setNewShiftEnd(e.target.value)}
+                        className="flex-1 min-w-[100px] min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                       />
                       <button
                         type="submit"
-                        className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                        className="w-full sm:w-auto min-h-[40px] px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                       >
-                        <Plus className="w-4 h-4" />
-                        <span>Adicionar</span>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar turno</span>
                       </button>
                     </form>
+                  </div>
 
-                    {fixedSlots.length === 0 ? (
-                      <p className="text-xs text-[var(--text-muted)] py-1">
-                        Nenhum horário fixo cadastrado. Adicione horários acima ou toque em um dos
-                        atalhos.
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
-                        {fixedSlots.map((slot) => (
-                          <div
-                            key={slot}
-                            className="min-h-[40px] pl-3 pr-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] flex items-center justify-between gap-1"
+                  {/* Intervalo entre clientes (buffer) */}
+                  <div className="space-y-1.5 pt-2 border-t border-[var(--border-hairline)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        Intervalo entre clientes (higienização)
+                      </span>
+                      <span className="text-[11px] font-numeric text-[var(--text-muted)]">
+                        {bufferMinutes === 0 ? 'Sem intervalo' : `${bufferMinutes} min`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {[0, 5, 10, 15, 20].map((mins) => {
+                        const active = bufferMinutes === mins;
+                        return (
+                          <button
+                            key={mins}
+                            type="button"
+                            onClick={() => patchSettings({bufferMinutes: mins})}
+                            className={`min-h-[40px] rounded-xl border text-xs font-medium tabular-nums transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                            }`}
                           >
-                            <span className="font-numeric text-xs font-semibold text-[var(--text-primary)]">
-                              {slot}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => removeFixedSlot(slot)}
-                              aria-label={`Remover horário ${slot}`}
-                              className="min-h-[32px] min-w-[32px] rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                            {mins === 0 ? '0 min' : `${mins} min`}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               ) : (
                 <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                  A grade de horários fixos está desativada. Você poderá digitar qualquer horário
+                  O controle de expediente está desativado. Você poderá digitar qualquer horário
                   livremente no agendamento (ainda com aviso caso haja conflito no mesmo horário).
                 </p>
               )}
