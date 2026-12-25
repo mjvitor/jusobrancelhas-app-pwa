@@ -22,6 +22,21 @@ export function createDefaultSettings(): StudioSettings {
       {id: 'srv_design_buco', name: 'Design + Buço', durationMinutes: 40, price: 70},
       {id: 'srv_spa_sobrancelhas', name: 'Spa das Sobrancelhas', durationMinutes: 50, price: 95},
     ],
+    packagesEnabled: true,
+    packageTemplates: [
+      {
+        id: 'pkgtpl_henna_4',
+        name: 'Pacote 4 Designs com Henna',
+        totalSessions: 4,
+        price: 260,
+      },
+      {
+        id: 'pkgtpl_simples_4',
+        name: 'Pacote 4 Designs Simples',
+        totalSessions: 4,
+        price: 190,
+      },
+    ],
     paymentMethods: ['Pix', 'Dinheiro', 'Cartão de Crédito', 'Cartão de Débito'],
     expenseCategories: [
       'Insumos (Henna/Pinças)',

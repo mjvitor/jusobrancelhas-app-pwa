@@ -13,6 +13,7 @@ import {
   LogOut,
   MessageSquareText,
   Minus,
+  Package,
   Palette,
   Plus,
   RotateCcw,
@@ -24,6 +25,7 @@ import type {
   AnamnesisQuestion,
   AnamnesisQuestionType,
   GoogleCalendarUser,
+  PackageTemplate,
   ServiceItem,
   SettingsSection,
   StudioSettings,
@@ -57,6 +59,7 @@ interface SettingsViewProps {
   hasCalendarToken: boolean;
   isGoogleAuthLoading: boolean;
   onConnectGoogle: () => Promise<boolean>;
+  onSwitchGoogleAccount: () => Promise<boolean>;
   onDisconnectGoogle: () => Promise<void>;
 }
 
@@ -75,6 +78,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   hasCalendarToken,
   isGoogleAuthLoading,
   onConnectGoogle,
+  onSwitchGoogleAccount,
   onDisconnectGoogle,
 }) => {
   const {settings} = state;
@@ -101,6 +105,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tplBody, setTplBody] = useState('');
   const [editingTplId, setEditingTplId] = useState<string | null>(null);
 
+  // Package template state
+  const [pkgTplName, setPkgTplName] = useState('');
+  const [pkgTplSessions, setPkgTplSessions] = useState('4');
+  const [pkgTplPrice, setPkgTplPrice] = useState('');
+  const [editingPkgTplId, setEditingPkgTplId] = useState<string | null>(null);
+
   // Confirmations
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSeed, setConfirmSeed] = useState(false);
@@ -113,6 +123,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [settings.loyaltyGoal]);
 
   const loyaltyEnabled = settings.loyaltyEnabled !== false;
+  const packagesEnabled = settings.packagesEnabled !== false;
 
   const patchSettings = (partial: Partial<StudioSettings>) => {
     onUpdateSettings({...settings, ...partial});
@@ -168,6 +179,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
     patchSettings({services: settings.services.filter((s) => s.id !== id)});
+  };
+
+  // Package Templates CRUD
+  const handleSavePackageTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pkgTplName.trim()) return;
+    const item: PackageTemplate = {
+      id: editingPkgTplId || generateId('pkgtpl'),
+      name: pkgTplName.trim(),
+      totalSessions: Math.max(1, Number(pkgTplSessions) || 4),
+      price: Math.max(0, Number(pkgTplPrice.replace(',', '.')) || 0),
+    };
+    const currentList = settings.packageTemplates || [];
+    const next = editingPkgTplId
+      ? currentList.map((p) => (p.id === editingPkgTplId ? item : p))
+      : [...currentList, item];
+    patchSettings({packageTemplates: next});
+    setPkgTplName('');
+    setPkgTplSessions('4');
+    setPkgTplPrice('');
+    setEditingPkgTplId(null);
+    onNotify(editingPkgTplId ? 'Modelo de pacote atualizado.' : 'Modelo de pacote adicionado.');
+  };
+
+  const startEditPackageTemplate = (tpl: PackageTemplate) => {
+    setEditingPkgTplId(tpl.id);
+    setPkgTplName(tpl.name);
+    setPkgTplSessions(String(tpl.totalSessions));
+    setPkgTplPrice(String(tpl.price));
+  };
+
+  const removePackageTemplate = (id: string) => {
+    patchSettings({
+      packageTemplates: (settings.packageTemplates || []).filter((p) => p.id !== id),
+    });
+    onNotify('Modelo de pacote removido.');
   };
 
   // Payment Methods CRUD
@@ -338,7 +385,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     {
       id: 'services',
       label: 'Serviços e Regras',
-      hint: 'Preços, pagamentos e fidelidade',
+      hint: 'Preços, pacotes e fidelidade',
       icon: <Scissors className="w-4 h-4 shrink-0" />,
     },
     {
@@ -777,105 +824,265 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {/* 3. SERVIÇOS, PAGAMENTOS, FIDELIDADE E DESPESAS */}
+      {/* 3. SERVIÇOS, PACOTES, PAGAMENTOS, FIDELIDADE E DESPESAS */}
       {activeSection === 'services' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {/* Services Catalog */}
-          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-            <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
-              Catálogo de Serviços
-            </h2>
+          {/* Left Column: Services Catalog + Packages Catalog */}
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                Catálogo de Serviços
+              </h2>
 
-            <form
-              onSubmit={handleSaveService}
-              className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5"
-            >
-              <div className="text-xs font-semibold text-[var(--text-secondary)]">
-                {editingSrvId ? 'Editando serviço' : 'Adicionar novo serviço'}
-              </div>
-              <input
-                type="text"
-                required
-                placeholder="Nome do serviço (ex: Design com Henna)"
-                value={srvName}
-                onChange={(e) => setSrvName(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-              />
-              <div className="grid grid-cols-2 gap-2.5">
-                <input
-                  type="number"
-                  min="5"
-                  placeholder="Duração (min)"
-                  value={srvDuration}
-                  onChange={(e) => setSrvDuration(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  placeholder="Valor (R$)"
-                  value={srvPrice}
-                  onChange={(e) => setSrvPrice(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  className="flex-1 min-h-[42px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{editingSrvId ? 'Salvar Alteração' : 'Adicionar Serviço'}</span>
-                </button>
-                {editingSrvId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingSrvId(null);
-                      setSrvName('');
-                      setSrvDuration('45');
-                      setSrvPrice('');
-                    }}
-                    className="min-h-[42px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                )}
-              </div>
-            </form>
-
-            <div className="divide-y divide-[var(--border-hairline)]">
-              {settings.services.map((srv) => (
-                <div key={srv.id} className="py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                      {srv.name}
-                    </div>
-                    <div className="text-xs text-[var(--text-muted)] tabular-nums">
-                      {srv.durationMinutes} min · {formatCurrency(srv.price)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEditService(srv)}
-                      className="min-h-[38px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeService(srv.id)}
-                      aria-label={`Remover ${srv.name}`}
-                      className="min-h-[38px] min-w-[38px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+              <form
+                onSubmit={handleSaveService}
+                className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5"
+              >
+                <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                  {editingSrvId ? 'Editando serviço' : 'Adicionar novo serviço'}
                 </div>
-              ))}
+                <input
+                  type="text"
+                  required
+                  placeholder="Nome do serviço (ex: Design com Henna)"
+                  value={srvName}
+                  onChange={(e) => setSrvName(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="number"
+                    min="5"
+                    placeholder="Duração (min)"
+                    value={srvDuration}
+                    onChange={(e) => setSrvDuration(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    placeholder="Valor (R$)"
+                    value={srvPrice}
+                    onChange={(e) => setSrvPrice(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    className="flex-1 min-h-[42px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{editingSrvId ? 'Salvar Alteração' : 'Adicionar Serviço'}</span>
+                  </button>
+                  {editingSrvId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSrvId(null);
+                        setSrvName('');
+                        setSrvDuration('45');
+                        setSrvPrice('');
+                      }}
+                      className="min-h-[42px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {settings.services.map((srv) => (
+                  <div key={srv.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                        {srv.name}
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)] tabular-nums">
+                        {srv.durationMinutes} min · {formatCurrency(srv.price)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditService(srv)}
+                        className="min-h-[38px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeService(srv.id)}
+                        aria-label={`Remover ${srv.name}`}
+                        className="min-h-[38px] min-w-[38px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Pacotes de Sessões */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Package className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                  <span>Pacotes de Sessões</span>
+                </h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={packagesEnabled}
+                  onClick={() => {
+                    const nextEnabled = !packagesEnabled;
+                    patchSettings({packagesEnabled: nextEnabled});
+                    onNotify(
+                      nextEnabled
+                        ? 'Pacotes de Sessões ativados.'
+                        : 'Pacotes de Sessões desativados.'
+                    );
+                  }}
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+                    packagesEnabled
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
+                      packagesEnabled
+                        ? 'bg-[var(--accent)] justify-end'
+                        : 'bg-[var(--border-hairline)] justify-start'
+                    }`}
+                  >
+                    <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+                  </span>
+                  <span>{packagesEnabled ? 'Ativo' : 'Desativado'}</span>
+                </button>
+              </div>
+
+              {packagesEnabled ? (
+                <>
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    Cadastre seus pacotes padrão abaixo. Para vender um pacote a uma cliente, abra a
+                    ficha dela em <strong>Clientes</strong> e toque em <strong>Novo Pacote</strong>.
+                  </p>
+
+                  <form
+                    onSubmit={handleSavePackageTemplate}
+                    className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5"
+                  >
+                    <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                      {editingPkgTplId ? 'Editando modelo de pacote' : 'Adicionar modelo de pacote'}
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ex: Pacote 4 Designs com Henna"
+                      value={pkgTplName}
+                      onChange={(e) => setPkgTplName(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        placeholder="Qtd. sessões"
+                        value={pkgTplSessions}
+                        onChange={(e) =>
+                          setPkgTplSessions(e.target.value.replace(/\D/g, '').slice(0, 2))
+                        }
+                        className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        placeholder="Valor total (R$)"
+                        value={pkgTplPrice}
+                        onChange={(e) => setPkgTplPrice(e.target.value)}
+                        className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        className="flex-1 min-h-[42px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{editingPkgTplId ? 'Salvar Alteração' : 'Adicionar Pacote'}</span>
+                      </button>
+                      {editingPkgTplId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPkgTplId(null);
+                            setPkgTplName('');
+                            setPkgTplSessions('4');
+                            setPkgTplPrice('');
+                          }}
+                          className="min-h-[42px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  <div className="divide-y divide-[var(--border-hairline)]">
+                    {(settings.packageTemplates || []).length === 0 ? (
+                      <p className="py-2 text-xs text-[var(--text-muted)]">
+                        Nenhum modelo cadastrado ainda. Você também pode criar pacotes livres direto
+                        na ficha de cada cliente.
+                      </p>
+                    ) : (
+                      (settings.packageTemplates || []).map((tpl) => (
+                        <div key={tpl.id} className="py-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                              {tpl.name}
+                            </div>
+                            <div className="text-xs text-[var(--text-muted)] tabular-nums">
+                              {tpl.totalSessions}{' '}
+                              {tpl.totalSessions === 1 ? 'sessão' : 'sessões'} ·{' '}
+                              {formatCurrency(tpl.price)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditPackageTemplate(tpl)}
+                              className="min-h-[38px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removePackageTemplate(tpl.id)}
+                              aria-label={`Remover ${tpl.name}`}
+                              className="min-h-[38px] min-w-[38px] rounded-lg text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                  Os Pacotes de Sessões estão ocultos na ficha das clientes e na tela de
+                  agendamento. Pacotes já registrados continuam salvos caso reative depois.
+                </p>
+              )}
             </div>
           </div>
 
@@ -1359,12 +1566,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {!hasCalendarToken && (
+                      <GoogleSignInButton
+                        compact
+                        loading={isGoogleAuthLoading}
+                        label="Reconectar rápido"
+                        onClick={() => {
+                          void onConnectGoogle();
+                        }}
+                      />
+                    )}
                     <GoogleSignInButton
                       compact
                       loading={isGoogleAuthLoading}
-                      label={hasCalendarToken ? 'Trocar conta Google' : 'Reconectar conta'}
+                      label="Trocar conta Google"
                       onClick={() => {
-                        void onConnectGoogle();
+                        void onSwitchGoogleAccount();
                       }}
                     />
                     <button
@@ -1402,7 +1619,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <PWAInstallButton variant="full" />
               <div className="pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)] tabular-nums">
-                Versão 1.2 · {state.clients.length} clientes · {state.appointments.length}{' '}
+                Versão 1.3 · {state.clients.length} clientes · {state.appointments.length}{' '}
                 agendamentos · {state.expenses.length} despesas
               </div>
             </div>

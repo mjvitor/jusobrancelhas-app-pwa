@@ -70,6 +70,13 @@ export interface ServiceItem {
   price: number;
 }
 
+export interface PackageTemplate {
+  id: string;
+  name: string;
+  totalSessions: number;
+  price: number;
+}
+
 export interface WhatsAppTemplate {
   id: string;
   name: string;
@@ -160,6 +167,8 @@ export interface StudioSettings {
   backgroundPhotoUrl?: string;
   theme: ThemeId;
   services: ServiceItem[];
+  packagesEnabled: boolean;
+  packageTemplates: PackageTemplate[];
   paymentMethods: string[];
   expenseCategories: string[];
   loyaltyEnabled: boolean;

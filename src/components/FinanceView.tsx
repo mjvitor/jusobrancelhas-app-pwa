@@ -1,11 +1,20 @@
 import React, {useMemo, useState} from 'react';
-import {FileSpreadsheet, Plus, Star, Trash2} from 'lucide-react';
+import {
+  CalendarRange,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  Plus,
+  Star,
+  Trash2,
+} from 'lucide-react';
 import type {Appointment, Client, Expense, StudioSettings} from '../types';
 import {
   addDays,
   formatCurrency,
   formatDateBR,
   formatDateShortBR,
+  formatWeekdayFull,
   generateId,
   getRemainingAmount,
   toDateKey,
@@ -14,7 +23,7 @@ import {exportStudioToExcel} from '../lib/exportExcel';
 import {Avatar} from './Avatar';
 import {ModalSheet} from './ModalSheet';
 
-type FinancePeriod = 'weekly' | 'monthly' | 'annual' | 'all';
+type FinancePeriod = 'daily' | 'weekly' | 'monthly' | 'annual' | 'custom' | 'all';
 
 interface FinanceViewProps {
   appointments: Appointment[];
@@ -37,7 +46,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   onOpenClient,
   onNotify,
 }) => {
+  const today = toDateKey(new Date());
   const [period, setPeriod] = useState<FinancePeriod>('monthly');
+  const [selectedDay, setSelectedDay] = useState<string>(today);
+  const [customStart, setCustomStart] = useState<string>(() => addDays(today, -14));
+  const [customEnd, setCustomEnd] = useState<string>(today);
   const [rankingSort, setRankingSort] = useState<'revenue' | 'visits'>('revenue');
 
   // Expense modal state
@@ -47,17 +60,29 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     settings.expenseCategories[0] || 'Insumos (Henna/Pinças)'
   );
   const [expAmount, setExpAmount] = useState('');
-  const [expDate, setExpDate] = useState(toDateKey(new Date()));
+  const [expDate, setExpDate] = useState(today);
   const [expMethod, setExpMethod] = useState(settings.paymentMethods[0] || 'Pix');
   const [expNotes, setExpNotes] = useState('');
 
-  const today = toDateKey(new Date());
+  const openExpenseModal = () => {
+    setExpDate(period === 'daily' ? selectedDay : today);
+    setExpenseModalOpen(true);
+  };
 
   const dateRange = useMemo(() => {
     const now = new Date();
     const y = now.getFullYear();
     const m = now.getMonth();
 
+    if (period === 'daily') {
+      const safeDay = selectedDay || today;
+      return {
+        start: safeDay,
+        end: safeDay,
+        label: `${formatWeekdayFull(safeDay)}, ${formatDateBR(safeDay)}`,
+        suffix: `diario-${safeDay}`,
+      };
+    }
     if (period === 'weekly') {
       const start = addDays(today, -6);
       const end = addDays(today, 6);
@@ -75,8 +100,28 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     if (period === 'annual') {
       return {start: `${y}-01-01`, end: `${y}-12-31`, label: `Ano de ${y}`, suffix: `anual-${y}`};
     }
+    if (period === 'custom') {
+      const a = customStart || today;
+      const b = customEnd || today;
+      const start = a <= b ? a : b;
+      const end = a <= b ? b : a;
+      const label =
+        start === end
+          ? `Período: ${formatDateBR(start)}`
+          : `Período: ${formatDateBR(start)} a ${formatDateBR(end)}`;
+      return {start, end, label, suffix: `periodo-${start}-a-${end}`};
+    }
     return {start: '0000-01-01', end: '9999-12-31', label: 'Todo o histórico', suffix: 'geral'};
-  }, [period, today]);
+  }, [period, selectedDay, customStart, customEnd, today]);
+
+  const customDayCount = useMemo(() => {
+    const [sy, sm, sd] = dateRange.start.split('-').map(Number);
+    const [ey, em, ed] = dateRange.end.split('-').map(Number);
+    if (!sy || !ey || dateRange.start === '0000-01-01') return 0;
+    const startMs = Date.UTC(sy, (sm || 1) - 1, sd || 1);
+    const endMs = Date.UTC(ey, (em || 1) - 1, ed || 1);
+    return Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+  }, [dateRange]);
 
   const periodAppointments = useMemo(() => {
     return appointments.filter(
@@ -200,30 +245,99 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       total: number;
     }[] = [];
 
-    if (period === 'weekly') {
+    const periodPackages = clients.flatMap((c) =>
+      c.packages.filter((p) => p.purchasedAt >= dateRange.start && p.purchasedAt <= dateRange.end)
+    );
+
+    const buildSingleDayShiftBuckets = (targetDate: string) => {
+      const shifts = [
+        {label: 'Manhã', services: 0, deposits: 0, tips: 0, expenses: 0, total: 0},
+        {label: 'Tarde', services: 0, deposits: 0, tips: 0, expenses: 0, total: 0},
+        {label: 'Noite', services: 0, deposits: 0, tips: 0, expenses: 0, total: 0},
+      ];
+
+      for (const a of periodAppointments) {
+        if (a.date !== targetDate || a.status === 'cancelled') continue;
+        const hour = Number(a.time.split(':')[0]) || 9;
+        const idx = hour < 12 ? 0 : hour < 18 ? 1 : 2;
+        if (a.depositPaid) shifts[idx].deposits += a.depositAmount;
+        if (a.status === 'completed') {
+          shifts[idx].services += a.completion?.remainingPaid ?? getRemainingAmount(a);
+          shifts[idx].tips += a.completion?.tipAmount ?? 0;
+        }
+      }
+
+      for (const s of shifts) {
+        s.total = s.services + s.deposits + s.tips;
+        buckets.push(s);
+      }
+
+      const pkgTotal = periodPackages
+        .filter((p) => p.purchasedAt === targetDate)
+        .reduce((sum, p) => sum + p.pricePaid, 0);
+      const dayExpenses = periodExpenses
+        .filter((e) => e.date === targetDate)
+        .reduce((sum, e) => sum + e.amount, 0);
+      const totalServices = shifts.reduce((s, x) => s + x.services, 0) + pkgTotal;
+      const totalDeposits = shifts.reduce((s, x) => s + x.deposits, 0);
+      const totalTips = shifts.reduce((s, x) => s + x.tips, 0);
+
+      buckets.push({
+        label: 'Total Dia',
+        services: totalServices,
+        deposits: totalDeposits,
+        tips: totalTips,
+        expenses: dayExpenses,
+        total: totalServices + totalDeposits + totalTips,
+      });
+    };
+
+    const sumRange = (startKey: string, endKey: string) => {
+      let services = 0;
+      let deposits = 0;
+      let tips = 0;
+      for (const a of periodAppointments) {
+        if (a.date < startKey || a.date > endKey || a.status === 'cancelled') continue;
+        if (a.depositPaid) deposits += a.depositAmount;
+        if (a.status === 'completed') {
+          services += a.completion?.remainingPaid ?? getRemainingAmount(a);
+          tips += a.completion?.tipAmount ?? 0;
+        }
+      }
+      for (const p of periodPackages) {
+        if (p.purchasedAt >= startKey && p.purchasedAt <= endKey) {
+          services += p.pricePaid;
+        }
+      }
+      const exp = periodExpenses
+        .filter((e) => e.date >= startKey && e.date <= endKey)
+        .reduce((s, e) => s + e.amount, 0);
+      return {services, deposits, tips, expenses: exp, total: services + deposits + tips};
+    };
+
+    const monthNames = [
+      'Jan',
+      'Fev',
+      'Mar',
+      'Abr',
+      'Mai',
+      'Jun',
+      'Jul',
+      'Ago',
+      'Set',
+      'Out',
+      'Nov',
+      'Dez',
+    ];
+
+    if (period === 'daily') {
+      buildSingleDayShiftBuckets(dateRange.start);
+    } else if (period === 'weekly') {
       for (let i = -6; i <= 0; i++) {
         const dKey = addDays(today, i);
-        let services = 0;
-        let deposits = 0;
-        let tips = 0;
-        for (const a of periodAppointments) {
-          if (a.date !== dKey || a.status === 'cancelled') continue;
-          if (a.depositPaid) deposits += a.depositAmount;
-          if (a.status === 'completed') {
-            services += a.completion?.remainingPaid ?? getRemainingAmount(a);
-            tips += a.completion?.tipAmount ?? 0;
-          }
-        }
-        const dayExp = periodExpenses
-          .filter((e) => e.date === dKey)
-          .reduce((s, e) => s + e.amount, 0);
         buckets.push({
           label: formatDateShortBR(dKey),
-          services,
-          deposits,
-          tips,
-          expenses: dayExp,
-          total: services + deposits + tips,
+          ...sumRange(dKey, dKey),
         });
       }
     } else if (period === 'monthly') {
@@ -245,6 +359,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           weekTotals[idx].tips += a.completion?.tipAmount ?? 0;
         }
       }
+      for (const p of periodPackages) {
+        const day = Number(p.purchasedAt.split('-')[2]) || 1;
+        const idx = Math.min(4, Math.floor((day - 1) / 7));
+        weekTotals[idx].services += p.pricePaid;
+      }
       for (const e of periodExpenses) {
         const day = Number(e.date.split('-')[2]) || 1;
         const idx = Math.min(4, Math.floor((day - 1) / 7));
@@ -254,53 +373,74 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         w.total = w.services + w.deposits + w.tips;
         buckets.push(w);
       }
+    } else if (period === 'custom') {
+      if (customDayCount <= 1) {
+        buildSingleDayShiftBuckets(dateRange.start);
+      } else if (customDayCount <= 14) {
+        for (let i = 0; i < customDayCount; i++) {
+          const dKey = addDays(dateRange.start, i);
+          buckets.push({
+            label: formatDateShortBR(dKey),
+            ...sumRange(dKey, dKey),
+          });
+        }
+      } else if (customDayCount <= 62) {
+        let cursor = dateRange.start;
+        while (cursor <= dateRange.end && buckets.length < 10) {
+          const nextEnd = addDays(cursor, 6);
+          const chunkEnd = nextEnd <= dateRange.end ? nextEnd : dateRange.end;
+          buckets.push({
+            label: formatDateShortBR(cursor),
+            ...sumRange(cursor, chunkEnd),
+          });
+          cursor = addDays(chunkEnd, 1);
+        }
+      } else {
+        const [sy, sm] = dateRange.start.split('-').map(Number);
+        const [ey, em] = dateRange.end.split('-').map(Number);
+        const months: {y: number; m: number}[] = [];
+        let curY = sy;
+        let curM = sm;
+        while (curY < ey || (curY === ey && curM <= em)) {
+          months.push({y: curY, m: curM});
+          curM += 1;
+          if (curM > 12) {
+            curM = 1;
+            curY += 1;
+          }
+          if (months.length > 36) break;
+        }
+        const trimmed = months.slice(-12);
+        const multiYear = trimmed.length > 1 && trimmed[0].y !== trimmed[trimmed.length - 1].y;
+        for (const item of trimmed) {
+          const ym = `${item.y}-${String(item.m).padStart(2, '0')}`;
+          const mStart = `${ym}-01`;
+          const mEnd = `${ym}-31`;
+          const effStart = mStart < dateRange.start ? dateRange.start : mStart;
+          const effEnd = mEnd > dateRange.end ? dateRange.end : mEnd;
+          buckets.push({
+            label: multiYear
+              ? `${monthNames[item.m - 1]}/${String(item.y).slice(-2)}`
+              : monthNames[item.m - 1],
+            ...sumRange(effStart, effEnd),
+          });
+        }
+      }
     } else {
       const now = new Date();
-      const monthNames = [
-        'Jan',
-        'Fev',
-        'Mar',
-        'Abr',
-        'Mai',
-        'Jun',
-        'Jul',
-        'Ago',
-        'Set',
-        'Out',
-        'Nov',
-        'Dez',
-      ];
       for (let offset = 5; offset >= 0; offset--) {
         const dt = new Date(now.getFullYear(), now.getMonth() - offset, 1);
         const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
-        let services = 0;
-        let deposits = 0;
-        let tips = 0;
-        for (const a of periodAppointments) {
-          if (!a.date.startsWith(ym) || a.status === 'cancelled') continue;
-          if (a.depositPaid) deposits += a.depositAmount;
-          if (a.status === 'completed') {
-            services += a.completion?.remainingPaid ?? getRemainingAmount(a);
-            tips += a.completion?.tipAmount ?? 0;
-          }
-        }
-        const mExp = periodExpenses
-          .filter((e) => e.date.startsWith(ym))
-          .reduce((s, e) => s + e.amount, 0);
         buckets.push({
           label: monthNames[dt.getMonth()],
-          services,
-          deposits,
-          tips,
-          expenses: mExp,
-          total: services + deposits + tips,
+          ...sumRange(`${ym}-01`, `${ym}-31`),
         });
       }
     }
 
     const maxVal = Math.max(100, ...buckets.map((b) => Math.max(b.total, b.expenses)));
     return {buckets, maxVal};
-  }, [period, periodAppointments, periodExpenses, today]);
+  }, [period, periodAppointments, periodExpenses, clients, dateRange, customDayCount, today]);
 
   const clientRanking = useMemo(() => {
     const rows = clients.map((client) => {
@@ -404,7 +544,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setExpenseModalOpen(true)}
+            onClick={openExpenseModal}
             className="min-h-[42px] px-3.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -432,29 +572,191 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       </div>
 
-      {/* Period Switcher — Always 100% visible 4-col grid on mobile */}
-      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] max-w-md">
-        {(
-          [
-            {id: 'weekly', label: 'Semanal'},
-            {id: 'monthly', label: 'Mensal'},
-            {id: 'annual', label: 'Anual'},
-            {id: 'all', label: 'Geral'},
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setPeriod(item.id)}
-            className={`min-h-[40px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              period === item.id
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-semibold'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      {/* Period Switcher — Always 100% visible (3x2 on mobile, 6-col on sm+) */}
+      <div className="space-y-3">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] max-w-xl">
+          {(
+            [
+              {id: 'daily', label: 'Diário'},
+              {id: 'weekly', label: 'Semanal'},
+              {id: 'monthly', label: 'Mensal'},
+              {id: 'annual', label: 'Anual'},
+              {id: 'custom', label: 'Período'},
+              {id: 'all', label: 'Geral'},
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setPeriod(item.id)}
+              className={`min-h-[40px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                period === item.id
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-semibold'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Daily Date Controls */}
+        {period === 'daily' && (
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 flex flex-wrap items-center justify-between gap-2.5 max-w-xl">
+            <div className="flex items-center gap-1.5 flex-1 min-w-[210px]">
+              <button
+                type="button"
+                aria-label="Dia anterior"
+                onClick={() => setSelectedDay(addDays(selectedDay, -1))}
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <input
+                type="date"
+                aria-label="Selecionar dia no financeiro"
+                value={selectedDay}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedDay(e.target.value);
+                }}
+                className="flex-1 min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs sm:text-sm font-medium tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                aria-label="Próximo dia"
+                onClick={() => setSelectedDay(addDays(selectedDay, 1))}
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedDay(addDays(today, -1))}
+                className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  selectedDay === addDays(today, -1)
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                Ontem
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDay(today)}
+                className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  selectedDay === today
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--accent)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                Hoje
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Custom Date Range Controls */}
+        {period === 'custom' && (
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 space-y-3 max-w-xl">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+                <CalendarRange className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <span>Intervalo personalizado</span>
+              </span>
+              <span className="text-[var(--text-muted)] tabular-nums">
+                {customDayCount} {customDayCount === 1 ? 'dia' : 'dias'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="finance-start-date"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Data inicial
+                </label>
+                <input
+                  id="finance-start-date"
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => {
+                    if (e.target.value) setCustomStart(e.target.value);
+                  }}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs sm:text-sm tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="finance-end-date"
+                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Data final
+                </label>
+                <input
+                  id="finance-end-date"
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => {
+                    if (e.target.value) setCustomEnd(e.target.value);
+                  }}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs sm:text-sm tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {(
+                [
+                  {
+                    label: 'Últimos 7 dias',
+                    apply: () => {
+                      setCustomStart(addDays(today, -6));
+                      setCustomEnd(today);
+                    },
+                  },
+                  {
+                    label: 'Últimos 15 dias',
+                    apply: () => {
+                      setCustomStart(addDays(today, -14));
+                      setCustomEnd(today);
+                    },
+                  },
+                  {
+                    label: 'Últimos 30 dias',
+                    apply: () => {
+                      setCustomStart(addDays(today, -29));
+                      setCustomEnd(today);
+                    },
+                  },
+                  {
+                    label: 'Mês passado',
+                    apply: () => {
+                      const now = new Date();
+                      const firstPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+                      const lastPrev = new Date(now.getFullYear(), now.getMonth(), 0);
+                      setCustomStart(toDateKey(firstPrev));
+                      setCustomEnd(toDateKey(lastPrev));
+                    },
+                  },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={preset.apply}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Primary KPI Grid */}
@@ -526,7 +828,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 Recebimentos x Despesas
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Serviços, sinais, caixinhas e saídas no período
+                {period === 'daily' || (period === 'custom' && customDayCount <= 1)
+                  ? 'Distribuição por turno e resumo total do dia'
+                  : 'Serviços, pacotes, sinais, caixinhas e saídas no período'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
@@ -687,7 +991,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setExpenseModalOpen(true)}
+              onClick={openExpenseModal}
               className="min-h-[40px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--accent)] inline-flex items-center gap-1 cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -741,7 +1045,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 Ranking de Clientes
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Serviços e faturamento gerado no período
+                {period === 'daily'
+                  ? 'Clientes atendidas e faturamento gerado neste dia'
+                  : 'Serviços e faturamento gerado no período'}
               </p>
             </div>
             <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] self-start sm:self-auto">

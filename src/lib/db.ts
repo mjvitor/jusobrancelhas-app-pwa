@@ -54,6 +54,13 @@ function normalizeState(raw: unknown): StudioState | null {
         candidate.settings?.services && candidate.settings.services.length > 0
           ? candidate.settings.services
           : defaults.services,
+      packagesEnabled:
+        typeof candidate.settings?.packagesEnabled === 'boolean'
+          ? candidate.settings.packagesEnabled
+          : defaults.packagesEnabled,
+      packageTemplates: Array.isArray(candidate.settings?.packageTemplates)
+        ? candidate.settings.packageTemplates
+        : defaults.packageTemplates,
       paymentMethods:
         candidate.settings?.paymentMethods && candidate.settings.paymentMethods.length > 0
           ? candidate.settings.paymentMethods

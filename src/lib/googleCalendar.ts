@@ -59,10 +59,14 @@ export function subscribeGoogleAuthState(
 }
 
 /**
- * Prompts the user to pick any Google account (prompt: 'select_account')
- * and grants Google Calendar event management permissions for that user's own account.
+ * Connects to Google Calendar.
+ * - Uses `login_hint` when reconnecting an already-known account so Google skips the account picker.
+ * - Uses `prompt: 'select_account'` on first sign-in or when explicitly switching accounts.
  */
-export async function signInWithGoogleCalendar(): Promise<{
+export async function signInWithGoogleCalendar(options?: {
+  forceAccountPicker?: boolean;
+  loginHint?: string;
+}): Promise<{
   user: GoogleCalendarUser;
   hasToken: boolean;
 }> {
@@ -70,9 +74,17 @@ export async function signInWithGoogleCalendar(): Promise<{
   for (const scope of CALENDAR_SCOPES) {
     provider.addScope(scope);
   }
-  provider.setCustomParameters({
-    prompt: 'select_account',
-  });
+
+  const shouldPickAccount = Boolean(options?.forceAccountPicker) || !options?.loginHint;
+  if (shouldPickAccount) {
+    provider.setCustomParameters({
+      prompt: 'select_account',
+    });
+  } else if (options?.loginHint) {
+    provider.setCustomParameters({
+      login_hint: options.loginHint,
+    });
+  }
 
   const result = await signInWithPopup(auth, provider);
   const credential = GoogleAuthProvider.credentialFromResult(result);

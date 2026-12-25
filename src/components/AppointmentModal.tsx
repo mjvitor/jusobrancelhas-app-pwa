@@ -291,7 +291,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
       createdAt: editingAppointment ? editingAppointment.createdAt : new Date().toISOString(),
     };
 
-    const shouldAutoSync = isCalendarReady && syncGoogleCalendar && apt.status === 'scheduled';
+    const shouldAutoSync = Boolean(googleUser) && syncGoogleCalendar && apt.status === 'scheduled';
     setIsSaving(true);
     try {
       const synced = await onSaveAppointment(apt, Boolean(editingAppointment), {
@@ -580,8 +580,8 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
             </div>
           )}
 
-          {/* Pacote ativo da cliente (se houver) */}
-          {activeClientPackages.length > 0 && (
+          {/* Pacote ativo da cliente (se houver e se Pacotes estiver ativado) */}
+          {settings.packagesEnabled !== false && activeClientPackages.length > 0 && (
             <div className="rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/40 p-3 space-y-2">
               <div className="text-xs font-semibold text-[var(--text-primary)]">
                 Esta cliente tem pacote ativo — deseja usar 1 sessão?
@@ -887,7 +887,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
 
         {/* Google Calendar Sync Section */}
         {!editingAppointment ? (
-          isCalendarReady && googleUser ? (
+          googleUser ? (
             <div className="rounded-2xl border border-[var(--accent)]/35 bg-[var(--accent-soft)]/35 p-3.5 space-y-1.5">
               <label className="flex items-start gap-3 cursor-pointer select-none">
                 <input
@@ -902,8 +902,17 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                     Criar automaticamente na Google Agenda
                   </span>
                   <span className="block text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    O evento será criado em <strong>{googleUser.email}</strong> com horário,
-                    endereço e valor restante.
+                    {isCalendarReady ? (
+                      <>
+                        O evento será criado em <strong>{googleUser.email}</strong> com horário,
+                        endereço e valor restante.
+                      </>
+                    ) : (
+                      <>
+                        Ao confirmar, sua conta <strong>{googleUser.email}</strong> será reconectada
+                        rapidamente para criar o evento na Google Agenda.
+                      </>
+                    )}
                   </span>
                 </span>
               </label>
@@ -912,21 +921,12 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  {googleUser ? (
-                    <>
-                      Sessão da conta <strong>{googleUser.email}</strong> pausada. Reconecte para
-                      enviar direto para a Google Agenda.
-                    </>
-                  ) : (
-                    <>
-                      Quer enviar automaticamente para a Google Agenda? Conecte sua conta Google.
-                    </>
-                  )}
+                  Quer enviar automaticamente para a Google Agenda? Conecte sua conta Google.
                 </div>
                 <GoogleSignInButton
                   compact
                   loading={isGoogleAuthLoading}
-                  label={googleUser ? 'Reconectar Google' : 'Conectar Google'}
+                  label="Conectar Google"
                   onClick={async () => {
                     const ok = await onConnectGoogle();
                     if (ok) setSyncGoogleCalendar(true);
@@ -950,7 +950,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
           )
         ) : editingAppointment.status === 'scheduled' ? (
           editingAppointment.googleCalendarEventId ? (
-            isCalendarReady && googleUser ? (
+            googleUser ? (
               <div className="rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/40 p-3.5">
                 <label className="flex items-start gap-3 cursor-pointer select-none">
                   <input
@@ -966,6 +966,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                     <span className="block text-[11px] text-[var(--text-secondary)] mt-0.5">
                       O evento vinculado será atualizado para {formatDateBR(date)} às {time}, com os
                       serviços, local e valor atualizados.
+                      {!isCalendarReady && ' (A sessão Google será reconectada ao salvar.)'}
                     </span>
                   </span>
                 </label>
@@ -973,12 +974,12 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
             ) : (
               <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Este agendamento está na Google Agenda. Reconecte para atualizar lá também.
+                  Este agendamento está na Google Agenda. Conecte sua conta para atualizar lá também.
                 </p>
                 <GoogleSignInButton
                   compact
                   loading={isGoogleAuthLoading}
-                  label="Reconectar Google"
+                  label="Conectar Google"
                   onClick={async () => {
                     const ok = await onConnectGoogle();
                     if (ok) setSyncGoogleCalendar(true);
@@ -986,7 +987,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
                 />
               </div>
             )
-          ) : isCalendarReady && googleUser ? (
+          ) : googleUser ? (
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">
               <label className="flex items-start gap-3 cursor-pointer select-none">
                 <input

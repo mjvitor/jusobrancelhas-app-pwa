@@ -341,145 +341,183 @@ export const ClientDetailSheet: React.FC<ClientDetailSheetProps> = ({
         )}
 
         {/* Pacotes de Manutenção */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display text-xl font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-              <Package className="w-4 h-4 text-[var(--accent)]" />
-              <span>Pacotes de Sessões</span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowPkgForm((v) => !v)}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline min-h-[36px] px-2 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{showPkgForm ? 'Fechar' : 'Novo Pacote'}</span>
-            </button>
-          </div>
-
-          {showPkgForm && (
-            <form
-              onSubmit={handleSavePackage}
-              className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3"
-            >
-              <input
-                type="text"
-                required
-                placeholder="Nome do pacote (ex: Pacote 4 Designs com Henna)"
-                value={pkgName}
-                onChange={(e) => setPkgName(e.target.value)}
-                className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)]"
-              />
-              <div className="grid grid-cols-3 gap-2">
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  placeholder="Sessões"
-                  value={pkgSessions}
-                  onChange={(e) => setPkgSessions(e.target.value)}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)]"
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  placeholder="Valor (R$)"
-                  value={pkgPrice}
-                  onChange={(e) => setPkgPrice(e.target.value)}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)]"
-                />
-                <select
-                  value={pkgMethod}
-                  onChange={(e) => setPkgMethod(e.target.value)}
-                  className="min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
-                >
-                  {settings.paymentMethods.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <input
-                type="text"
-                placeholder="Observação (opcional)"
-                value={pkgNotes}
-                onChange={(e) => setPkgNotes(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)]"
-              />
+        {settings.packagesEnabled !== false && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-xl font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Package className="w-4 h-4 text-[var(--accent)]" />
+                <span>Pacotes de Sessões</span>
+              </h3>
               <button
-                type="submit"
-                className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer"
+                type="button"
+                onClick={() => setShowPkgForm((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline min-h-[36px] px-2 cursor-pointer"
               >
-                Salvar Pacote
+                <Plus className="w-3.5 h-3.5" />
+                <span>{showPkgForm ? 'Fechar' : 'Novo Pacote'}</span>
               </button>
-            </form>
-          )}
+            </div>
 
-          {client.packages.length === 0 ? (
-            <p className="text-xs text-[var(--text-muted)]">
-              Nenhum pacote registrado. Ao cadastrar um pacote, você poderá dar baixa automática a
-              cada atendimento concluído.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {client.packages.map((pkg) => {
-                const remaining = Math.max(0, pkg.totalSessions - pkg.usedSessions);
-                const pct = Math.min(100, (pkg.usedSessions / pkg.totalSessions) * 100);
-                return (
-                  <div
-                    key={pkg.id}
-                    className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                          {pkg.name}
-                        </div>
-                        <div className="text-xs text-[var(--text-muted)] tabular-nums">
-                          Pago {formatCurrency(pkg.pricePaid)} ({pkg.paymentMethod}) em{' '}
-                          {formatDateBR(pkg.purchasedAt)}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemovePackage(client.id, pkg.id)}
-                        aria-label="Excluir pacote"
-                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+            {showPkgForm && (
+              <form
+                onSubmit={handleSavePackage}
+                className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3"
+              >
+                {(settings.packageTemplates || []).length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[var(--text-muted)]">
+                      Escolher modelo configurado (ou preencher abaixo)
                     </div>
-                    <div className="flex items-center justify-between text-xs tabular-nums">
-                      <span
-                        className={
-                          remaining > 0
-                            ? 'font-semibold text-[var(--accent)]'
-                            : 'text-[var(--success)] font-medium'
-                        }
-                      >
-                        {remaining > 0
-                          ? `${remaining} sessão${remaining === 1 ? '' : 'es'} restante${remaining === 1 ? '' : 's'}`
-                          : 'Pacote concluído'}
-                      </span>
-                      <span className="text-[var(--text-muted)]">
-                        {pkg.usedSessions}/{pkg.totalSessions} utilizadas
-                      </span>
-                    </div>
-                    <div className="h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
-                      <div
-                        style={{width: `${pct}%`}}
-                        className="h-full rounded-full bg-[var(--accent)]"
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {(settings.packageTemplates || []).map((tpl) => {
+                        const selected = pkgName === tpl.name;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => {
+                              setPkgName(tpl.name);
+                              setPkgSessions(String(tpl.totalSessions));
+                              setPkgPrice(String(tpl.price));
+                            }}
+                            className={`min-h-[42px] px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                              selected
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                            }`}
+                          >
+                            <div className="text-xs font-semibold truncate">{tpl.name}</div>
+                            <div className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                              {tpl.totalSessions} sessões · {formatCurrency(tpl.price)}
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                )}
+
+                <input
+                  type="text"
+                  required
+                  placeholder="Nome do pacote (ex: Pacote 4 Designs com Henna)"
+                  value={pkgName}
+                  onChange={(e) => setPkgName(e.target.value)}
+                  className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)]"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    placeholder="Sessões"
+                    value={pkgSessions}
+                    onChange={(e) =>
+                      setPkgSessions(e.target.value.replace(/\D/g, '').slice(0, 2))
+                    }
+                    className="min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)]"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    placeholder="Valor (R$)"
+                    value={pkgPrice}
+                    onChange={(e) => setPkgPrice(e.target.value)}
+                    className="min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm font-numeric text-[var(--text-primary)]"
+                  />
+                  <select
+                    value={pkgMethod}
+                    onChange={(e) => setPkgMethod(e.target.value)}
+                    className="min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
+                  >
+                    {settings.paymentMethods.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Observação (opcional)"
+                  value={pkgNotes}
+                  onChange={(e) => setPkgNotes(e.target.value)}
+                  className="w-full min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)]"
+                />
+                <button
+                  type="submit"
+                  className="w-full min-h-[42px] rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer"
+                >
+                  Salvar Pacote
+                </button>
+              </form>
+            )}
+
+            {client.packages.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                Nenhum pacote registrado. Ao cadastrar um pacote, você poderá dar baixa automática a
+                cada atendimento concluído.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {client.packages.map((pkg) => {
+                  const remaining = Math.max(0, pkg.totalSessions - pkg.usedSessions);
+                  const pct = Math.min(100, (pkg.usedSessions / pkg.totalSessions) * 100);
+                  return (
+                    <div
+                      key={pkg.id}
+                      className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                            {pkg.name}
+                          </div>
+                          <div className="text-xs text-[var(--text-muted)] tabular-nums">
+                            Pago {formatCurrency(pkg.pricePaid)} ({pkg.paymentMethod}) em{' '}
+                            {formatDateBR(pkg.purchasedAt)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRemovePackage(client.id, pkg.id)}
+                          aria-label="Excluir pacote"
+                          className="p-1.5 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between text-xs tabular-nums">
+                        <span
+                          className={
+                            remaining > 0
+                              ? 'font-semibold text-[var(--accent)]'
+                              : 'text-[var(--success)] font-medium'
+                          }
+                        >
+                          {remaining > 0
+                            ? `${remaining} sessão${remaining === 1 ? '' : 'es'} restante${remaining === 1 ? '' : 's'}`
+                            : 'Pacote concluído'}
+                        </span>
+                        <span className="text-[var(--text-muted)]">
+                          {pkg.usedSessions}/{pkg.totalSessions} utilizadas
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                        <div
+                          style={{width: `${pct}%`}}
+                          className="h-full rounded-full bg-[var(--accent)]"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
 
         {client.notes && (
           <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5">

@@ -27,6 +27,7 @@ import {
   CalendarAuthError,
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
+  hasCalendarAccessToken,
   signInWithGoogleCalendar,
   signOutGoogleCalendar,
   subscribeGoogleAuthState,
@@ -55,6 +56,7 @@ export default function App() {
 
   // Google Calendar OAuth state (token stays strictly in-memory inside googleCalendar.ts)
   const [googleUser, setGoogleUser] = useState<GoogleCalendarUser | null>(null);
+  const googleUserRef = useRef<GoogleCalendarUser | null>(null);
   const [hasCalendarToken, setHasCalendarToken] = useState(false);
   const [isGoogleAuthLoading, setIsGoogleAuthLoading] = useState(false);
   const [syncingAppointmentIds, setSyncingAppointmentIds] = useState<string[]>([]);
@@ -110,6 +112,7 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = subscribeGoogleAuthState((user, hasToken) => {
+      googleUserRef.current = user;
       setGoogleUser(user);
       setHasCalendarToken(hasToken);
     });
@@ -241,37 +244,58 @@ export default function App() {
   };
 
   // Handlers: Google Calendar OAuth & Sync
-  const handleConnectGoogle = useCallback(async (): Promise<boolean> => {
-    setIsGoogleAuthLoading(true);
-    try {
-      const {user, hasToken} = await signInWithGoogleCalendar();
-      setGoogleUser(user);
-      setHasCalendarToken(hasToken);
-      notify(`Google Agenda conectada (${user.email}).`);
-      return true;
-    } catch (err) {
-      const code = (err as {code?: string})?.code || '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+  const handleConnectGoogle = useCallback(
+    async (options?: {switchAccount?: boolean; silentToast?: boolean}): Promise<boolean> => {
+      setIsGoogleAuthLoading(true);
+      try {
+        const knownEmail = googleUserRef.current?.email;
+        const forceAccountPicker = Boolean(options?.switchAccount) || !knownEmail;
+        const {user, hasToken} = await signInWithGoogleCalendar({
+          forceAccountPicker,
+          loginHint: forceAccountPicker ? undefined : knownEmail,
+        });
+        googleUserRef.current = user;
+        setGoogleUser(user);
+        setHasCalendarToken(hasToken);
+        if (!options?.silentToast) {
+          notify(`Google Agenda conectada (${user.email}).`);
+        }
+        return true;
+      } catch (err) {
+        const code = (err as {code?: string})?.code || '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          return false;
+        }
+        if (code === 'auth/popup-blocked') {
+          notify('Permita a janela pop-up do navegador para entrar com sua conta Google.');
+          return false;
+        }
+        notify(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível conectar à Google Agenda. Tente novamente.'
+        );
         return false;
+      } finally {
+        setIsGoogleAuthLoading(false);
       }
-      if (code === 'auth/popup-blocked') {
-        notify('Permita a janela pop-up do navegador para entrar com sua conta Google.');
-        return false;
-      }
-      notify(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível conectar à Google Agenda. Tente novamente.'
-      );
-      return false;
-    } finally {
-      setIsGoogleAuthLoading(false);
-    }
-  }, [notify]);
+    },
+    [notify]
+  );
+
+  const handleSwitchGoogleAccount = useCallback((): Promise<boolean> => {
+    return handleConnectGoogle({switchAccount: true});
+  }, [handleConnectGoogle]);
+
+  const ensureCalendarToken = useCallback(async (): Promise<boolean> => {
+    if (hasCalendarAccessToken()) return true;
+    return handleConnectGoogle({switchAccount: false, silentToast: true});
+  }, [handleConnectGoogle]);
 
   const handleDisconnectGoogle = useCallback(async () => {
     try {
       await signOutGoogleCalendar();
+      googleUserRef.current = null;
       setGoogleUser(null);
       setHasCalendarToken(false);
       notify('Conta Google desconectada.');
@@ -339,6 +363,16 @@ export default function App() {
     const client = current?.clients.find((c) => c.id === apt.clientId);
     const settings = current?.settings;
     if (!settings) return false;
+
+    const ready = await ensureCalendarToken();
+    if (!ready) {
+      notify(
+        isEdit
+          ? 'Agendamento atualizado no app. Reconexão Google cancelada.'
+          : 'Agendamento salvo no app. Reconexão Google cancelada.'
+      );
+      return false;
+    }
 
     try {
       if (isEdit && apt.googleCalendarEventId) {
@@ -411,6 +445,11 @@ export default function App() {
     }));
 
     if (syncGoogleCalendar && updatedSnapshot?.googleCalendarEventId && current) {
+      const ready = await ensureCalendarToken();
+      if (!ready) {
+        notify('Reagendado no app. Reconexão Google cancelada.');
+        return;
+      }
       try {
         const client = current.clients.find((c) => c.id === updatedSnapshot.clientId);
         const res = await updateGoogleCalendarEvent(
@@ -462,6 +501,11 @@ export default function App() {
     }));
 
     if (syncGoogleCalendar && linkedEventId) {
+      const ready = await ensureCalendarToken();
+      if (!ready) {
+        notify('Cancelado no app. Reconexão Google cancelada.');
+        return;
+      }
       try {
         await deleteGoogleCalendarEvent(linkedEventId);
         patchAppointmentCalendarLink(appointmentId, undefined, undefined);
@@ -484,6 +528,8 @@ export default function App() {
     if (!current) return;
     setSyncingAppointmentIds((prev) => [...prev, apt.id]);
     try {
+      const ready = await ensureCalendarToken();
+      if (!ready) return;
       const client = current.clients.find((c) => c.id === apt.clientId);
       const res = await createGoogleCalendarEvent(apt, client, current.settings);
       patchAppointmentCalendarLink(apt.id, res.eventId, res.htmlLink);
@@ -501,6 +547,8 @@ export default function App() {
     setIsBulkSyncing(true);
     let syncedCount = 0;
     try {
+      const ready = await ensureCalendarToken();
+      if (!ready) return;
       for (const apt of apts) {
         const client = current.clients.find((c) => c.id === apt.clientId);
         const res = await createGoogleCalendarEvent(apt, client, current.settings);
@@ -752,6 +800,7 @@ export default function App() {
             syncingAppointmentIds={syncingAppointmentIds}
             isBulkSyncing={isBulkSyncing}
             onConnectGoogle={handleConnectGoogle}
+            onSwitchGoogleAccount={handleSwitchGoogleAccount}
             onDisconnectGoogle={handleDisconnectGoogle}
             onSyncSingleAppointment={handleSyncSingleAppointment}
             onBulkSyncAppointments={handleBulkSyncAppointments}
@@ -818,6 +867,7 @@ export default function App() {
             hasCalendarToken={hasCalendarToken}
             isGoogleAuthLoading={isGoogleAuthLoading}
             onConnectGoogle={handleConnectGoogle}
+            onSwitchGoogleAccount={handleSwitchGoogleAccount}
             onDisconnectGoogle={handleDisconnectGoogle}
           />
         )}

@@ -50,6 +50,7 @@ interface AgendaViewProps {
   syncingAppointmentIds: string[];
   isBulkSyncing: boolean;
   onConnectGoogle: () => Promise<boolean>;
+  onSwitchGoogleAccount: () => Promise<boolean>;
   onDisconnectGoogle: () => Promise<void>;
   onSyncSingleAppointment: (apt: Appointment) => Promise<void>;
   onBulkSyncAppointments: (apts: Appointment[]) => Promise<void>;
@@ -73,6 +74,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   syncingAppointmentIds,
   isBulkSyncing,
   onConnectGoogle,
+  onSwitchGoogleAccount,
   onDisconnectGoogle,
   onSyncSingleAppointment,
   onBulkSyncAppointments,
@@ -271,14 +273,14 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               {googleUser
                 ? isCalendarReady
                   ? `Google Agenda conectada · ${googleUser.email}`
-                  : `Google Agenda pausada · ${googleUser.email}`
+                  : `Google Agenda pronta · ${googleUser.email}`
                 : 'Sincronização Automática com Google Agenda'}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
               {googleUser
                 ? isCalendarReady
                   ? 'Novos agendamentos, reagendamentos e cancelamentos sincronizam direto no seu calendário Google.'
-                  : 'Por segurança, reconecte sua sessão Google ao reabrir o app para continuar sincronizando.'
+                  : 'Sessão em espera · Reconecta automaticamente ao agendar, reagendar ou cancelar, ou toque em Reconectar rápido.'
                 : 'Cada profissional conecta a própria conta Google para criar, atualizar e cancelar horários automaticamente.'}
             </p>
           </div>
@@ -294,33 +296,12 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 void onConnectGoogle();
               }}
             />
-          ) : !isCalendarReady ? (
-            <>
-              <GoogleSignInButton
-                compact
-                loading={isGoogleAuthLoading}
-                label="Reconectar sessão"
-                onClick={() => {
-                  void onConnectGoogle();
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  void onDisconnectGoogle();
-                }}
-                className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)]/35 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>Sair</span>
-              </button>
-            </>
           ) : (
             <>
               {pendingSyncAppointments.length > 0 && (
                 <button
                   type="button"
-                  disabled={isBulkSyncing}
+                  disabled={isBulkSyncing || isGoogleAuthLoading}
                   onClick={() => setConfirmBulkSyncOpen(true)}
                   className="min-h-[44px] px-3.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                 >
@@ -335,13 +316,23 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   </span>
                 </button>
               )}
+              {!isCalendarReady && (
+                <GoogleSignInButton
+                  compact
+                  loading={isGoogleAuthLoading}
+                  label="Reconectar rápido"
+                  onClick={() => {
+                    void onConnectGoogle();
+                  }}
+                />
+              )}
               <button
                 type="button"
                 disabled={isGoogleAuthLoading}
                 onClick={() => {
-                  void onConnectGoogle();
+                  void onSwitchGoogleAccount();
                 }}
-                className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer"
+                className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] whitespace-nowrap cursor-pointer disabled:opacity-60"
               >
                 Trocar conta
               </button>
@@ -354,7 +345,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)]/35 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>Desconectar</span>
+                <span>{isCalendarReady ? 'Desconectar' : 'Sair'}</span>
               </button>
             </>
           )}
@@ -834,10 +825,10 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                             <span>Ver Agenda</span>
                             <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
                           </a>
-                        ) : isCalendarReady ? (
+                        ) : googleUser ? (
                           <button
                             type="button"
-                            disabled={syncingAppointmentIds.includes(apt.id)}
+                            disabled={syncingAppointmentIds.includes(apt.id) || isGoogleAuthLoading}
                             onClick={() => {
                               void onSyncSingleAppointment(apt);
                             }}
@@ -942,6 +933,12 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             criar esses compromissos automaticamente em{' '}
             <strong className="text-[var(--text-primary)]">{googleUser?.email}</strong>:
           </p>
+          {!isCalendarReady && (
+            <p className="text-xs text-[var(--text-muted)]">
+              Como o app foi reaberto agora, o Google fará uma confirmação rápida da sua conta
+              antes de enviar os compromissos.
+            </p>
+          )}
           <div className="max-h-56 overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
             {pendingSyncAppointments.map((apt) => {
               const cli = clientMap.get(apt.clientId);

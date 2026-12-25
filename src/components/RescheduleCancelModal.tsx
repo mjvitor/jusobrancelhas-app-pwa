@@ -79,7 +79,7 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
       return;
     }
 
-    const shouldSync = hasLinkedEvent && isCalendarReady && syncGoogleCalendar;
+    const shouldSync = hasLinkedEvent && Boolean(googleUser) && syncGoogleCalendar;
     setIsSubmitting(true);
     try {
       if (isReschedule) {
@@ -243,7 +243,7 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
 
         {/* Explicit confirmation for Google Calendar modification / deletion */}
         {hasLinkedEvent && (
-          isCalendarReady && googleUser ? (
+          googleUser ? (
             <div
               className={`rounded-2xl border p-3.5 ${
                 isReschedule
@@ -295,6 +295,7 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
                         ) será removido da conta <strong>{googleUser.email}</strong>.
                       </>
                     )}
+                    {!isCalendarReady && ' (A sessão Google será reconectada ao confirmar.)'}
                   </span>
                 </span>
               </label>
@@ -302,14 +303,13 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
           ) : (
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5">
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Este agendamento está sincronizado na Google Agenda, mas sua sessão Google não está
-                ativa agora. Reconecte para{' '}
+                Este agendamento está sincronizado na Google Agenda. Conecte sua conta Google para{' '}
                 {isReschedule ? 'atualizar o novo horário' : 'excluir o evento'} lá também.
               </p>
               <GoogleSignInButton
                 compact
                 loading={isGoogleAuthLoading}
-                label="Reconectar Google Agenda"
+                label="Conectar Google Agenda"
                 onClick={async () => {
                   const ok = await onConnectGoogle();
                   if (ok) setSyncGoogleCalendar(true);
