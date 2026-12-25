@@ -61,6 +61,28 @@ function normalizeState(raw: unknown): StudioState | null {
       packageTemplates: Array.isArray(candidate.settings?.packageTemplates)
         ? candidate.settings.packageTemplates
         : defaults.packageTemplates,
+      scheduleEnabled:
+        typeof candidate.settings?.scheduleEnabled === 'boolean'
+          ? candidate.settings.scheduleEnabled
+          : defaults.scheduleEnabled,
+      workingDays: Array.isArray(candidate.settings?.workingDays)
+        ? Array.from(
+            new Set(
+              candidate.settings.workingDays.filter(
+                (d): d is number => typeof d === 'number' && d >= 0 && d <= 6
+              )
+            )
+          ).sort((a, b) => a - b)
+        : defaults.workingDays,
+      fixedSlots: Array.isArray(candidate.settings?.fixedSlots)
+        ? Array.from(
+            new Set(
+              candidate.settings.fixedSlots.filter(
+                (t): t is string => typeof t === 'string' && /^\d{2}:\d{2}$/.test(t)
+              )
+            )
+          ).sort()
+        : defaults.fixedSlots,
       paymentMethods:
         candidate.settings?.paymentMethods && candidate.settings.paymentMethods.length > 0
           ? candidate.settings.paymentMethods

@@ -1,9 +1,11 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CalendarCheck2,
   CalendarPlus,
   Check,
+  Clock,
   Home,
   Loader2,
   MapPin,
@@ -20,6 +22,8 @@ import {
   formatDateBR,
   formatPhoneDisplay,
   generateId,
+  getConflictingAppointments,
+  getDaySlotStatuses,
   toDateKey,
 } from '../lib/utils';
 import {ModalSheet} from './ModalSheet';
@@ -30,10 +34,13 @@ interface AppointmentModalProps {
   isOpen: boolean;
   onClose: () => void;
   clients: Client[];
+  appointments: Appointment[];
   settings: StudioSettings;
   editingAppointment?: Appointment | null;
   preselectedClientId?: string;
   preselectedDate?: string;
+  preselectedTime?: string;
+  preselectedFlexible?: boolean;
   googleUser: GoogleCalendarUser | null;
   hasCalendarToken: boolean;
   isGoogleAuthLoading: boolean;
@@ -50,10 +57,13 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   isOpen,
   onClose,
   clients,
+  appointments,
   settings,
   editingAppointment,
   preselectedClientId,
   preselectedDate,
+  preselectedTime,
+  preselectedFlexible,
   googleUser,
   hasCalendarToken,
   isGoogleAuthLoading,
@@ -79,6 +89,8 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const [totalPrice, setTotalPrice] = useState<string>('0');
   const [date, setDate] = useState(toDateKey(new Date()));
   const [time, setTime] = useState('10:00');
+  const [useFlexibleTime, setUseFlexibleTime] = useState(false);
+  const [confirmConflictOverride, setConfirmConflictOverride] = useState(false);
   const [locationType, setLocationType] = useState<'salon' | 'home'>('salon');
   const [locationAddress, setLocationAddress] = useState(settings.defaultAddress);
   const [depositPaid, setDepositPaid] = useState(false);
@@ -93,6 +105,8 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const [error, setError] = useState('');
 
   const isCalendarReady = Boolean(googleUser && hasCalendarToken);
+  const hasScheduleGrid =
+    settings.scheduleEnabled !== false && (settings.fixedSlots?.length || 0) > 0;
 
   // Saved confirmation state (manual Google Calendar link fallback when not auto-synced)
   const [savedSuccess, setSavedSuccess] = useState<{
@@ -108,6 +122,10 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     setShowQuickClient(false);
     setClientSearch('');
     setIsSaving(false);
+    setConfirmConflictOverride(false);
+
+    const fixedSlots = [...(settings.fixedSlots ?? [])].sort();
+    const gridActive = settings.scheduleEnabled !== false && fixedSlots.length > 0;
 
     if (editingAppointment) {
       setClientId(editingAppointment.clientId);
@@ -117,6 +135,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
       setPriceManual(true);
       setDate(editingAppointment.date);
       setTime(editingAppointment.time);
+      setUseFlexibleTime(!gridActive || !fixedSlots.includes(editingAppointment.time));
       setLocationType(editingAppointment.locationType);
       setLocationAddress(editingAppointment.locationAddress);
       setDepositPaid(editingAppointment.depositPaid);
@@ -128,14 +147,40 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
       setSyncGoogleCalendar(Boolean(editingAppointment.googleCalendarEventId));
     } else {
       const initialClient = preselectedClientId || '';
-      setClientId(initialClient);
+      const initialDate = preselectedDate || toDateKey(new Date());
       const firstSrv = settings.services[0];
+      const initialDuration = firstSrv?.durationMinutes || 45;
+      setClientId(initialClient);
       setSelectedServiceIds(firstSrv ? [firstSrv.id] : []);
       setSelectedPackageId('');
       setTotalPrice(firstSrv ? String(firstSrv.price) : '0');
       setPriceManual(false);
-      setDate(preselectedDate || toDateKey(new Date()));
-      setTime('10:00');
+      setDate(initialDate);
+
+      if (preselectedFlexible) {
+        setTime(preselectedTime || '10:00');
+        setUseFlexibleTime(true);
+      } else if (preselectedTime) {
+        setTime(preselectedTime);
+        setUseFlexibleTime(!gridActive || !fixedSlots.includes(preselectedTime));
+      } else if (gridActive) {
+        const status = getDaySlotStatuses({
+          date: initialDate,
+          durationMinutes: initialDuration,
+          appointments,
+          clients,
+          settings,
+        });
+        const firstFree = status.isWorkingDay
+          ? status.slots.find((s) => s.available)?.time
+          : undefined;
+        setTime(firstFree || fixedSlots[0] || '10:00');
+        setUseFlexibleTime(!status.isWorkingDay);
+      } else {
+        setTime('10:00');
+        setUseFlexibleTime(true);
+      }
+
       setLocationType('salon');
       setLocationAddress(settings.defaultAddress);
       setDepositPaid(false);
@@ -144,7 +189,15 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
       setNotes('');
       setSyncGoogleCalendar(true);
     }
-  }, [isOpen, editingAppointment, preselectedClientId, preselectedDate, settings]);
+  }, [
+    isOpen,
+    editingAppointment,
+    preselectedClientId,
+    preselectedDate,
+    preselectedTime,
+    preselectedFlexible,
+    settings,
+  ]);
 
   const selectedClient = useMemo(
     () => clients.find((c) => c.id === clientId),
@@ -204,6 +257,40 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     [selectedServices]
   );
 
+  const daySchedule = useMemo(
+    () =>
+      getDaySlotStatuses({
+        date,
+        durationMinutes: totalDuration,
+        appointments,
+        clients,
+        settings,
+        excludeAppointmentId: editingAppointment?.id,
+      }),
+    [date, totalDuration, appointments, clients, settings, editingAppointment?.id]
+  );
+
+  const currentConflicts = useMemo(() => {
+    const conflicts = getConflictingAppointments({
+      date,
+      time,
+      durationMinutes: totalDuration,
+      appointments,
+      excludeAppointmentId: editingAppointment?.id,
+    });
+    const clientMap = new Map<string, string>();
+    for (const c of clients) clientMap.set(c.id, c.name);
+    return conflicts.map((apt) => ({
+      appointment: apt,
+      clientName: clientMap.get(apt.clientId) || 'Cliente',
+    }));
+  }, [date, time, totalDuration, appointments, clients, editingAppointment?.id]);
+
+  // Reset conflict confirmation whenever date or time changes
+  useEffect(() => {
+    setConfirmConflictOverride(false);
+  }, [date, time]);
+
   const parsedTotal = Math.max(0, Number(totalPrice.replace(',', '.')) || 0);
   const parsedDeposit = depositPaid ? Math.max(0, Number(depositAmount.replace(',', '.')) || 0) : 0;
   const remainingAmount = Math.max(0, parsedTotal - parsedDeposit);
@@ -252,6 +339,12 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     }
     if (!date || !time) {
       setError('Informe a data e o horário do atendimento.');
+      return;
+    }
+    if (currentConflicts.length > 0 && !confirmConflictOverride) {
+      setError(
+        'Há conflito de horário com outro atendimento neste dia. Marque a confirmação de encaixe para salvar.'
+      );
       return;
     }
     if (depositPaid && parsedDeposit <= 0) {
@@ -667,43 +760,247 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
           </div>
         </div>
 
-        {/* 3. Data e Hora */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="apt-date"
-              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
-            >
-              Data
-            </label>
-            <div className="relative">
-              <Calendar className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="apt-date"
-                type="date"
-                required
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-9 pr-3 text-sm text-[var(--text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]"
-              />
+        {/* 3. Data e Horário (Grade Fixa + Horário Flexível) */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div>
+              <label
+                htmlFor="apt-date"
+                className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+              >
+                Data
+              </label>
+              <div className="relative">
+                <Calendar className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="apt-date"
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDate(nextDate);
+                    if (hasScheduleGrid && nextDate) {
+                      const nextStatus = getDaySlotStatuses({
+                        date: nextDate,
+                        durationMinutes: totalDuration,
+                        appointments,
+                        clients,
+                        settings,
+                        excludeAppointmentId: editingAppointment?.id,
+                      });
+                      if (!nextStatus.isWorkingDay) {
+                        setUseFlexibleTime(true);
+                      } else if (!useFlexibleTime) {
+                        const stillFree = nextStatus.slots.find(
+                          (s) => s.time === time && s.available
+                        );
+                        if (!stillFree) {
+                          const firstFree = nextStatus.slots.find((s) => s.available);
+                          if (firstFree) setTime(firstFree.time);
+                        }
+                      }
+                    }
+                  }}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-9 pr-3 text-sm text-[var(--text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
             </div>
+
+            {hasScheduleGrid ? (
+              <div>
+                <span className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5">
+                  Tipo de horário
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseFlexibleTime(false);
+                      if (daySchedule.isWorkingDay) {
+                        const stillFree = daySchedule.slots.find(
+                          (s) => s.time === time && s.available
+                        );
+                        if (!stillFree) {
+                          const firstFree = daySchedule.slots.find((s) => s.available);
+                          if (firstFree) setTime(firstFree.time);
+                        }
+                      }
+                    }}
+                    className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      !useFlexibleTime
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Grade fixa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseFlexibleTime(true)}
+                    className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      useFlexibleTime
+                        ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Horário flexível
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="apt-time"
+                  className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
+                >
+                  Horário
+                </label>
+                <input
+                  id="apt-time"
+                  type="time"
+                  required
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
           </div>
-          <div>
-            <label
-              htmlFor="apt-time"
-              className="block text-xs font-semibold text-[var(--text-secondary)] mb-1.5"
-            >
-              Horário
-            </label>
-            <input
-              id="apt-time"
-              type="time"
-              required
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
-              className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm text-[var(--text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]"
-            />
-          </div>
+
+          {hasScheduleGrid && useFlexibleTime && (
+            <div className="rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/30 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="apt-time"
+                  className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span>Horário flexível (encaixe livre)</span>
+                </label>
+                {!daySchedule.isWorkingDay && (
+                  <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                    Fora da escala padrão
+                  </span>
+                )}
+              </div>
+              <input
+                id="apt-time"
+                type="time"
+                required
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-sm font-numeric font-semibold text-[var(--text-primary)] tabular-nums focus:outline-none focus:border-[var(--accent)]"
+              />
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Informe qualquer horário (ex.: 08:30, 19:30 ou feriados). Se houver outro
+                atendimento no mesmo horário, avisaremos antes de salvar.
+              </p>
+            </div>
+          )}
+
+          {hasScheduleGrid && !useFlexibleTime && (
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span>
+                    Horários na grade ({daySchedule.slots.filter((s) => s.available).length}/
+                    {daySchedule.slots.length} livres)
+                  </span>
+                </span>
+              </div>
+
+              {!daySchedule.isWorkingDay ? (
+                <div className="text-xs text-[var(--text-muted)] space-y-2">
+                  <p>
+                    Esta data está fora dos seus dias fixos de atendimento. Para atender como
+                    exceção (feriado, natal ou encaixe), use o modo Horário flexível.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setUseFlexibleTime(true)}
+                    className="min-h-[42px] px-3.5 rounded-xl bg-[var(--accent)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer"
+                  >
+                    Usar Horário flexível
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {daySchedule.slots.map((slot) => {
+                    const selected = time === slot.time && slot.available;
+                    const firstConflictName = slot.conflicts[0]?.clientName.split(' ')[0];
+                    return (
+                      <button
+                        key={slot.time}
+                        type="button"
+                        disabled={!slot.available}
+                        onClick={() => setTime(slot.time)}
+                        className={`min-h-[46px] px-2 py-1.5 rounded-xl border flex flex-col items-center justify-center transition-colors ${
+                          selected
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold cursor-pointer'
+                            : slot.available
+                              ? 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)]/60 cursor-pointer'
+                              : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 text-[var(--text-muted)] opacity-60 cursor-not-allowed'
+                        }`}
+                      >
+                        <span
+                          className={`font-numeric text-xs font-semibold ${
+                            !slot.available ? 'line-through' : ''
+                          }`}
+                        >
+                          {slot.time}
+                        </span>
+                        <span
+                          className={`text-[10px] truncate max-w-full ${
+                            selected ? 'opacity-85' : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {slot.available ? 'Livre' : firstConflictName || 'Ocupado'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Conflict Warning + Mandatory Explicit Confirmation */}
+          {currentConflicts.length > 0 && (
+            <div className="rounded-2xl border border-[var(--warning)]/45 bg-[var(--warning)]/10 p-3.5 space-y-2.5">
+              <div className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
+                <AlertTriangle className="w-4 h-4 text-[var(--warning)] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold">Atenção: conflito de horário neste dia</div>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    Já existe atendimento próximo ou no mesmo horário:{' '}
+                    {currentConflicts
+                      .map(
+                        (c) =>
+                          `${c.clientName} (${c.appointment.time} · ${c.appointment.durationMinutes} min)`
+                      )
+                      .join(', ')}
+                    .
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-start gap-2.5 pt-1 border-t border-[var(--warning)]/25 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={confirmConflictOverride}
+                  onChange={(e) => {
+                    setConfirmConflictOverride(e.target.checked);
+                    if (e.target.checked) setError('');
+                  }}
+                  className="mt-0.5 w-4.5 h-4.5 rounded accent-[var(--accent)] cursor-pointer shrink-0"
+                />
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  Confirmo o encaixe mesmo com conflito de horário
+                </span>
+              </label>
+            </div>
+          )}
         </div>
 
         {/* 4. Local do atendimento */}

@@ -62,6 +62,90 @@ export function formatWeekdayFull(dateKey: string): string {
   }).format(dt);
 }
 
+export function timeToMinutes(hhmm: string): number {
+  const [h, m] = (hhmm || '00:00').split(':').map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+export function minutesToTime(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function getDayOfWeek(dateKey: string): number {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).getDay();
+}
+
+export function getConflictingAppointments(params: {
+  date: string;
+  time: string;
+  durationMinutes: number;
+  appointments: Appointment[];
+  excludeAppointmentId?: string;
+}): Appointment[] {
+  const {date, time, durationMinutes, appointments, excludeAppointmentId} = params;
+  if (!date || !time) return [];
+  const startA = timeToMinutes(time);
+  const endA = startA + Math.max(15, durationMinutes || 45);
+
+  return appointments
+    .filter((apt) => {
+      if (apt.status === 'cancelled') return false;
+      if (excludeAppointmentId && apt.id === excludeAppointmentId) return false;
+      if (apt.date !== date) return false;
+      const startB = timeToMinutes(apt.time);
+      const endB = startB + Math.max(15, apt.durationMinutes || 45);
+      return startA < endB && startB < endA;
+    })
+    .sort((a, b) => a.time.localeCompare(b.time));
+}
+
+export interface DaySlotStatus {
+  time: string;
+  available: boolean;
+  conflicts: {appointment: Appointment; clientName: string}[];
+}
+
+export function getDaySlotStatuses(params: {
+  date: string;
+  durationMinutes: number;
+  appointments: Appointment[];
+  clients: Client[];
+  settings: StudioSettings;
+  excludeAppointmentId?: string;
+}): {isWorkingDay: boolean; slots: DaySlotStatus[]} {
+  const {date, durationMinutes, appointments, clients, settings, excludeAppointmentId} = params;
+  const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
+  const fixedSlots = [...(settings.fixedSlots ?? [])].sort();
+  const isWorkingDay = workingDays.includes(getDayOfWeek(date));
+
+  const clientMap = new Map<string, string>();
+  for (const c of clients) clientMap.set(c.id, c.name);
+
+  const slots: DaySlotStatus[] = fixedSlots.map((slotTime) => {
+    const conflicts = getConflictingAppointments({
+      date,
+      time: slotTime,
+      durationMinutes,
+      appointments,
+      excludeAppointmentId,
+    }).map((apt) => ({
+      appointment: apt,
+      clientName: clientMap.get(apt.clientId) || 'Cliente',
+    }));
+    return {
+      time: slotTime,
+      available: conflicts.length === 0,
+      conflicts,
+    };
+  });
+
+  return {isWorkingDay, slots};
+}
+
 export function sanitizePhoneForWhatsApp(phone: string): string {
   const digits = phone.replace(/\D/g, '');
   if (!digits) return '';

@@ -37,6 +37,9 @@ export function createDefaultSettings(): StudioSettings {
         price: 190,
       },
     ],
+    scheduleEnabled: true,
+    workingDays: [2, 3, 4, 5, 6],
+    fixedSlots: ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00', '18:00'],
     paymentMethods: ['Pix', 'Dinheiro', 'Cartão de Crédito', 'Cartão de Débito'],
     expenseCategories: [
       'Insumos (Henna/Pinças)',

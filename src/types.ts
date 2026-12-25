@@ -169,6 +169,9 @@ export interface StudioSettings {
   services: ServiceItem[];
   packagesEnabled: boolean;
   packageTemplates: PackageTemplate[];
+  scheduleEnabled: boolean;
+  workingDays: number[]; // 0 = Dom, 1 = Seg, ..., 6 = Sáb
+  fixedSlots: string[]; // HH:mm sorted list
   paymentMethods: string[];
   expenseCategories: string[];
   loyaltyEnabled: boolean;

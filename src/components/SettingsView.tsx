@@ -6,6 +6,7 @@ import {
   CalendarCheck2,
   Camera,
   ClipboardList,
+  Clock,
   Database,
   Download,
   FileSpreadsheet,
@@ -20,6 +21,7 @@ import {
   Scissors,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
   AnamnesisQuestion,
@@ -111,6 +113,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pkgTplPrice, setPkgTplPrice] = useState('');
   const [editingPkgTplId, setEditingPkgTplId] = useState<string | null>(null);
 
+  // Schedule slot input
+  const [newSlotTime, setNewSlotTime] = useState('09:00');
+
   // Confirmations
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSeed, setConfirmSeed] = useState(false);
@@ -124,6 +129,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const loyaltyEnabled = settings.loyaltyEnabled !== false;
   const packagesEnabled = settings.packagesEnabled !== false;
+  const scheduleEnabled = settings.scheduleEnabled !== false;
+  const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
+  const fixedSlots = [...(settings.fixedSlots ?? [])].sort();
 
   const patchSettings = (partial: Partial<StudioSettings>) => {
     onUpdateSettings({...settings, ...partial});
@@ -215,6 +223,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       packageTemplates: (settings.packageTemplates || []).filter((p) => p.id !== id),
     });
     onNotify('Modelo de pacote removido.');
+  };
+
+  // Schedule Grid CRUD
+  const toggleWorkingDay = (dayIdx: number) => {
+    const next = workingDays.includes(dayIdx)
+      ? workingDays.filter((d) => d !== dayIdx)
+      : [...workingDays, dayIdx].sort((a, b) => a - b);
+    patchSettings({workingDays: next});
+  };
+
+  const handleAddFixedSlot = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{2}:\d{2}$/.test(newSlotTime)) return;
+    if (fixedSlots.includes(newSlotTime)) {
+      onNotify(`O horário ${newSlotTime} já está na grade.`);
+      return;
+    }
+    const next = [...fixedSlots, newSlotTime].sort();
+    patchSettings({fixedSlots: next});
+    onNotify(`Horário ${newSlotTime} adicionado à grade.`);
+  };
+
+  const removeFixedSlot = (slot: string) => {
+    patchSettings({fixedSlots: fixedSlots.filter((s) => s !== slot)});
+  };
+
+  const applySlotPreset = (preset: 'hourly' | 'halfhour') => {
+    const generated =
+      preset === 'hourly'
+        ? ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00', '18:00']
+        : [
+            '09:00',
+            '09:30',
+            '10:00',
+            '10:30',
+            '11:00',
+            '11:30',
+            '14:00',
+            '14:30',
+            '15:00',
+            '15:30',
+            '16:00',
+            '16:30',
+            '17:00',
+            '17:30',
+            '18:00',
+          ];
+    patchSettings({fixedSlots: generated});
+    onNotify(
+      preset === 'hourly'
+        ? 'Grade padrão (1h em 1h) aplicada.'
+        : 'Grade padrão (30 em 30 min) aplicada.'
+    );
   };
 
   // Payment Methods CRUD
@@ -1086,8 +1147,169 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Loyalty + Payment Methods + Expense Categories */}
+          {/* Right Column: Schedule Grid + Loyalty + Payment Methods + Expense Categories */}
           <div className="space-y-5">
+            {/* Horários de Atendimento (Grade Fixa) */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                  <span>Horários de Atendimento</span>
+                </h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={scheduleEnabled}
+                  onClick={() => {
+                    const nextEnabled = !scheduleEnabled;
+                    patchSettings({scheduleEnabled: nextEnabled});
+                    onNotify(
+                      nextEnabled
+                        ? 'Grade de horários ativada.'
+                        : 'Grade de horários desativada.'
+                    );
+                  }}
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+                    scheduleEnabled
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
+                      scheduleEnabled
+                        ? 'bg-[var(--accent)] justify-end'
+                        : 'bg-[var(--border-hairline)] justify-start'
+                    }`}
+                  >
+                    <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+                  </span>
+                  <span>{scheduleEnabled ? 'Ativo' : 'Desativado'}</span>
+                </button>
+              </div>
+
+              {scheduleEnabled ? (
+                <div className="space-y-4">
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    Defina os dias de atendimento e os horários fixos padrão. Horários já agendados
+                    ficam bloqueados automaticamente, e você sempre poderá usar um{' '}
+                    <strong>encaixe fora da grade</strong> quando precisar.
+                  </p>
+
+                  {/* Dias da semana */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-[var(--text-secondary)]">
+                      Dias de atendimento
+                    </span>
+                    <div className="grid grid-cols-7 gap-1.5">
+                      {[
+                        {idx: 0, label: 'Dom'},
+                        {idx: 1, label: 'Seg'},
+                        {idx: 2, label: 'Ter'},
+                        {idx: 3, label: 'Qua'},
+                        {idx: 4, label: 'Qui'},
+                        {idx: 5, label: 'Sex'},
+                        {idx: 6, label: 'Sáb'},
+                      ].map((day) => {
+                        const active = workingDays.includes(day.idx);
+                        return (
+                          <button
+                            key={day.idx}
+                            type="button"
+                            onClick={() => toggleWorkingDay(day.idx)}
+                            className={`min-h-[42px] rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)] font-semibold'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                            }`}
+                          >
+                            {day.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Adicionar horário fixo */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        Horários fixos ({fixedSlots.length})
+                      </span>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => applySlotPreset('hourly')}
+                          className="text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          1h em 1h
+                        </button>
+                        <span className="text-[var(--text-muted)]">·</span>
+                        <button
+                          type="button"
+                          onClick={() => applySlotPreset('halfhour')}
+                          className="text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          30 em 30 min
+                        </button>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleAddFixedSlot} className="flex items-center gap-2">
+                      <input
+                        type="time"
+                        required
+                        aria-label="Novo horário fixo"
+                        value={newSlotTime}
+                        onChange={(e) => setNewSlotTime(e.target.value)}
+                        className="flex-1 min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-sm font-numeric text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[44px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Adicionar</span>
+                      </button>
+                    </form>
+
+                    {fixedSlots.length === 0 ? (
+                      <p className="text-xs text-[var(--text-muted)] py-1">
+                        Nenhum horário fixo cadastrado. Adicione horários acima ou toque em um dos
+                        atalhos.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
+                        {fixedSlots.map((slot) => (
+                          <div
+                            key={slot}
+                            className="min-h-[40px] pl-3 pr-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] flex items-center justify-between gap-1"
+                          >
+                            <span className="font-numeric text-xs font-semibold text-[var(--text-primary)]">
+                              {slot}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeFixedSlot(slot)}
+                              aria-label={`Remover horário ${slot}`}
+                              className="min-h-[32px] min-w-[32px] rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                  A grade de horários fixos está desativada. Você poderá digitar qualquer horário
+                  livremente no agendamento (ainda com aviso caso haja conflito no mesmo horário).
+                </p>
+              )}
+            </div>
+
             {/* Cartão Fidelidade */}
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
               <div className="flex items-center justify-between gap-3">

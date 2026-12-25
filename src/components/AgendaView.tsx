@@ -7,7 +7,9 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CloudUpload,
+  Copy,
   Edit3,
   ExternalLink,
   Home,
@@ -31,6 +33,7 @@ import {
   formatDateBR,
   formatWeekdayFull,
   formatWeekdayShort,
+  getDaySlotStatuses,
   getRemainingAmount,
   toDateKey,
 } from '../lib/utils';
@@ -54,7 +57,11 @@ interface AgendaViewProps {
   onDisconnectGoogle: () => Promise<void>;
   onSyncSingleAppointment: (apt: Appointment) => Promise<void>;
   onBulkSyncAppointments: (apts: Appointment[]) => Promise<void>;
-  onNewAppointment: (preselectedDate?: string) => void;
+  onNewAppointment: (
+    preselectedDate?: string,
+    preselectedTime?: string,
+    preselectedFlexible?: boolean
+  ) => void;
   onEditAppointment: (apt: Appointment) => void;
   onCheckoutAppointment: (apt: Appointment) => void;
   onRescheduleAppointment: (apt: Appointment) => void;
@@ -62,6 +69,7 @@ interface AgendaViewProps {
   onWhatsAppAppointment: (apt: Appointment, client: Client) => void;
   onOpenReceipt: (apt: Appointment, client: Client) => void;
   onOpenClient: (client: Client) => void;
+  onNotify: (msg: string) => void;
 }
 
 export const AgendaView: React.FC<AgendaViewProps> = ({
@@ -86,6 +94,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   onWhatsAppAppointment,
   onOpenReceipt,
   onOpenClient,
+  onNotify,
 }) => {
   const today = toDateKey(new Date());
   const [selectedDate, setSelectedDate] = useState(today);
@@ -93,6 +102,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   const [bannerError, setBannerError] = useState(false);
   const [confirmBulkSyncOpen, setConfirmBulkSyncOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [showFreeSlots, setShowFreeSlots] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -205,6 +215,42 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   const scrollDateStrip = (dir: -1 | 1) => {
     if (!stripRef.current) return;
     stripRef.current.scrollBy({left: dir * 210, behavior: 'smooth'});
+  };
+
+  const hasScheduleGrid =
+    settings.scheduleEnabled !== false && (settings.fixedSlots?.length || 0) > 0;
+
+  const selectedDaySchedule = useMemo(() => {
+    if (!hasScheduleGrid) return null;
+    const defaultDuration = settings.services[0]?.durationMinutes || 45;
+    return getDaySlotStatuses({
+      date: selectedDate,
+      durationMinutes: defaultDuration,
+      appointments,
+      clients,
+      settings,
+    });
+  }, [hasScheduleGrid, selectedDate, appointments, clients, settings]);
+
+  const freeSlotsForSelectedDay = useMemo(
+    () =>
+      selectedDaySchedule && selectedDaySchedule.isWorkingDay
+        ? selectedDaySchedule.slots.filter((s) => s.available)
+        : [],
+    [selectedDaySchedule]
+  );
+
+  const handleCopyFreeSlots = async () => {
+    if (freeSlotsForSelectedDay.length === 0) return;
+    const dayLabel = `${formatWeekdayFull(selectedDate)} (${formatDateBR(selectedDate)})`;
+    const times = freeSlotsForSelectedDay.map((s) => s.time).join(', ');
+    const text = `Horários livres para ${dayLabel}: ${times}. Qual fica melhor para você?`;
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify('Horários livres copiados para colar no WhatsApp!');
+    } catch {
+      onNotify(`Livres: ${times}`);
+    }
   };
 
   return (
@@ -546,6 +592,80 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             >
               <ChevronRight className="w-4 h-4" />
             </button>
+          </div>
+        )}
+
+        {/* Free Slots Quick Bar (Por Dia) */}
+        {filter === 'day' && selectedDaySchedule && (
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowFreeSlots((prev) => !prev)}
+                className="flex items-center gap-2 text-left min-h-[36px] cursor-pointer"
+              >
+                <Clock className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <span className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
+                  {!selectedDaySchedule.isWorkingDay
+                    ? 'Dia fora da escala padrão (somente encaixes)'
+                    : freeSlotsForSelectedDay.length > 0
+                      ? `${freeSlotsForSelectedDay.length} horário${freeSlotsForSelectedDay.length === 1 ? '' : 's'} livre${freeSlotsForSelectedDay.length === 1 ? '' : 's'} na grade`
+                      : 'Todos os horários fixos preenchidos'}
+                </span>
+                {selectedDaySchedule.isWorkingDay && freeSlotsForSelectedDay.length > 0 && (
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${
+                      showFreeSlots ? 'rotate-180' : ''
+                    }`}
+                  />
+                )}
+              </button>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {selectedDaySchedule.isWorkingDay && freeSlotsForSelectedDay.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCopyFreeSlots();
+                    }}
+                    className="min-h-[36px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span>Copiar livres</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNewAppointment(selectedDate, undefined, true)}
+                  className="min-h-[36px] px-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Horário flexível</span>
+                </button>
+              </div>
+            </div>
+
+            {showFreeSlots &&
+              selectedDaySchedule.isWorkingDay &&
+              freeSlotsForSelectedDay.length > 0 && (
+                <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Toque em um horário livre para agendar direto nele:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {freeSlotsForSelectedDay.map((slot) => (
+                      <button
+                        key={slot.time}
+                        type="button"
+                        onClick={() => onNewAppointment(selectedDate, slot.time)}
+                        className="min-h-[38px] px-3 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 hover:bg-[var(--accent)] hover:text-[var(--accent-ink)] text-xs font-numeric font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                      >
+                        {slot.time}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
         )}
       </section>

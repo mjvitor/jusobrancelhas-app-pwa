@@ -1,14 +1,21 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
+  BarChart3,
+  Calculator,
   CalendarRange,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   FileSpreadsheet,
   Plus,
+  Search,
+  SlidersHorizontal,
   Star,
   Trash2,
 } from 'lucide-react';
-import type {Appointment, Client, Expense, StudioSettings} from '../types';
+import type {Appointment, AppointmentStatus, Client, Expense, StudioSettings} from '../types';
 import {
   addDays,
   formatCurrency,
@@ -22,8 +29,11 @@ import {
 import {exportStudioToExcel} from '../lib/exportExcel';
 import {Avatar} from './Avatar';
 import {ModalSheet} from './ModalSheet';
+import {EarningsCalculator} from './EarningsCalculator';
 
 type FinancePeriod = 'daily' | 'weekly' | 'monthly' | 'annual' | 'custom' | 'all';
+type FinanceSubTab = 'summary' | 'history' | 'calculator';
+type HistoryStatusFilter = 'all' | AppointmentStatus;
 
 interface FinanceViewProps {
   appointments: Appointment[];
@@ -47,11 +57,62 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   onNotify,
 }) => {
   const today = toDateKey(new Date());
+  const [subTab, setSubTab] = useState<FinanceSubTab>('summary');
   const [period, setPeriod] = useState<FinancePeriod>('monthly');
   const [selectedDay, setSelectedDay] = useState<string>(today);
   const [customStart, setCustomStart] = useState<string>(() => addDays(today, -14));
   const [customEnd, setCustomEnd] = useState<string>(today);
   const [rankingSort, setRankingSort] = useState<'revenue' | 'visits'>('revenue');
+
+  // History sub-tab filters
+  const [historyStatus, setHistoryStatus] = useState<HistoryStatusFilter>('all');
+  const [historySearch, setHistorySearch] = useState('');
+
+  // Dropdown menus
+  const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
+  const [excelMenuOpen, setExcelMenuOpen] = useState(false);
+  const periodMenuRef = useRef<HTMLDivElement | null>(null);
+  const excelMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!periodMenuOpen && !excelMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (periodMenuRef.current && !periodMenuRef.current.contains(e.target as Node)) {
+        setPeriodMenuOpen(false);
+      }
+      if (excelMenuRef.current && !excelMenuRef.current.contains(e.target as Node)) {
+        setExcelMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPeriodMenuOpen(false);
+        setExcelMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [periodMenuOpen, excelMenuOpen]);
+
+  const isSecondaryPeriod = period === 'custom' || period === 'annual' || period === 'all';
+  const secondaryPeriodLabel =
+    period === 'custom'
+      ? 'Período'
+      : period === 'annual'
+        ? 'Anual'
+        : period === 'all'
+          ? 'Geral'
+          : 'Mais';
+
+  const clientMap = useMemo(() => {
+    const map = new Map<string, Client>();
+    for (const c of clients) map.set(c.id, c);
+    return map;
+  }, [clients]);
 
   // Expense modal state
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -483,6 +544,34 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       );
   }, [clients, periodAppointments, dateRange, rankingSort]);
 
+  const historyCounts = useMemo(() => {
+    let completed = 0;
+    let scheduled = 0;
+    let cancelled = 0;
+    for (const a of periodAppointments) {
+      if (a.status === 'completed') completed += 1;
+      else if (a.status === 'scheduled') scheduled += 1;
+      else if (a.status === 'cancelled') cancelled += 1;
+    }
+    return {all: periodAppointments.length, completed, scheduled, cancelled};
+  }, [periodAppointments]);
+
+  const filteredHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return periodAppointments
+      .filter((apt) => {
+        if (historyStatus !== 'all' && apt.status !== historyStatus) return false;
+        if (!q) return true;
+        const clientName = (clientMap.get(apt.clientId)?.name || '').toLowerCase();
+        const servicesText = apt.serviceNames.join(' ').toLowerCase();
+        return clientName.includes(q) || servicesText.includes(q);
+      })
+      .sort((a, b) => {
+        const d = b.date.localeCompare(a.date);
+        return d !== 0 ? d : b.time.localeCompare(a.time);
+      });
+  }, [periodAppointments, historyStatus, historySearch, clientMap]);
+
   const handleSaveExpense = (e: React.FormEvent) => {
     e.preventDefault();
     const amount = Number(expAmount.replace(',', '.'));
@@ -529,76 +618,240 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Actions */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+    <div className="space-y-5">
+      {/* Header & Clean 1-Row Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3.5">
         <div>
           <h1 className="font-display text-3xl font-semibold text-[var(--text-primary)] leading-tight">
             Financeiro e Resultados
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5 capitalize">
-            {dateRange.label}
+            {subTab === 'calculator' ? 'Planeje sua meta de ganhos' : dateRange.label}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={openExpenseModal}
-            className="min-h-[42px] px-3.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="flex-1 sm:flex-none min-h-[42px] px-3.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>Lançar Despesa</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleExportPeriodExcel}
-            className="min-h-[42px] px-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[#1F7A4D] dark:text-[#62C393] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4 shrink-0" />
-            <span>Exportar Excel (.xlsx)</span>
-          </button>
-
-          {period !== 'all' && (
+          {/* Consolidated Excel Export Dropdown */}
+          <div ref={excelMenuRef} className="relative shrink-0">
             <button
               type="button"
-              onClick={handleExportAllExcel}
-              className="min-h-[42px] px-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              aria-haspopup="menu"
+              aria-expanded={excelMenuOpen}
+              onClick={() => setExcelMenuOpen((prev) => !prev)}
+              className="min-h-[42px] px-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[#1F7A4D] dark:text-[#62C393] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <span>Tudo (.xlsx)</span>
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>Excel</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  excelMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          )}
+
+            {excelMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-60 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-30 animate-sheet"
+              >
+                <div className="px-3.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  Exportar planilha (.xlsx)
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setExcelMenuOpen(false);
+                    handleExportPeriodExcel();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                >
+                  <div>Período selecionado</div>
+                  <div className="text-[11px] text-[var(--text-muted)] truncate capitalize">
+                    {dateRange.label}
+                  </div>
+                </button>
+                {period !== 'all' && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setExcelMenuOpen(false);
+                      handleExportAllExcel();
+                    }}
+                    className="w-full min-h-[44px] px-3.5 py-2 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                  >
+                    <div>Histórico completo</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Todos os atendimentos e despesas
+                    </div>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Period Switcher — Always 100% visible (3x2 on mobile, 6-col on sm+) */}
-      <div className="space-y-3">
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] max-w-xl">
+      {/* Sub-navigation Tabs: Resumo | Histórico | Calculadora */}
+      <div className="border-b border-[var(--border-hairline)]">
+        <div className="grid grid-cols-3 sm:inline-grid sm:grid-cols-3 gap-1">
           {(
             [
-              {id: 'daily', label: 'Diário'},
-              {id: 'weekly', label: 'Semanal'},
-              {id: 'monthly', label: 'Mensal'},
-              {id: 'annual', label: 'Anual'},
-              {id: 'custom', label: 'Período'},
-              {id: 'all', label: 'Geral'},
+              {id: 'summary', label: 'Resumo', icon: <BarChart3 className="w-4 h-4 shrink-0" />},
+              {
+                id: 'history',
+                label: 'Histórico',
+                icon: <ClipboardList className="w-4 h-4 shrink-0" />,
+                badge: historyCounts.all,
+              },
+              {
+                id: 'calculator',
+                label: 'Calculadora',
+                icon: <Calculator className="w-4 h-4 shrink-0" />,
+              },
             ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setPeriod(item.id)}
-              className={`min-h-[40px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                period === item.id
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-semibold'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          ).map((tab) => {
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`relative min-h-[44px] px-3 sm:px-5 inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'text-[var(--text-primary)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
+                  {tab.icon}
+                </span>
+                <span>{tab.label}</span>
+                {'badge' in tab && tab.badge > 0 && (
+                  <span className="font-numeric text-[11px] text-[var(--text-muted)]">
+                    ({tab.badge})
+                  </span>
+                )}
+                {active && (
+                  <span className="absolute left-2 right-2 bottom-0 h-[2px] rounded-full bg-[var(--accent)]" />
+                )}
+              </button>
+            );
+          })}
         </div>
+      </div>
+
+      {/* Modern 1-Row Period Bar (for Resumo & Histórico) */}
+      {subTab !== 'calculator' && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 max-w-xl">
+            <div className="flex-1 grid grid-cols-3 items-center gap-1 p-1 rounded-xl bg-[var(--bg-subtle)]">
+              {(
+                [
+                  {id: 'daily', label: 'Diário'},
+                  {id: 'weekly', label: 'Semanal'},
+                  {id: 'monthly', label: 'Mensal'},
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setPeriod(item.id);
+                    setPeriodMenuOpen(false);
+                  }}
+                  className={`min-h-[40px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    period === item.id
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-semibold'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Secondary Periods Dropdown (Período / Anual / Geral) */}
+            <div ref={periodMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={periodMenuOpen}
+                onClick={() => setPeriodMenuOpen((prev) => !prev)}
+                className={`min-h-[48px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  isSecondaryPeriod
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <SlidersHorizontal
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isSecondaryPeriod ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                  }`}
+                />
+                <span>{secondaryPeriodLabel}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    periodMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {periodMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-56 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-xl py-1.5 z-30 animate-sheet"
+                >
+                  <div className="px-3.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    Outros períodos
+                  </div>
+                  {(
+                    [
+                      {id: 'custom', label: 'Por Período', hint: 'Escolher datas'},
+                      {id: 'annual', label: 'Anual', hint: `Ano de ${new Date().getFullYear()}`},
+                      {id: 'all', label: 'Geral', hint: 'Todo o histórico'},
+                    ] as const
+                  ).map((item) => {
+                    const active = period === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setPeriod(item.id);
+                          setPeriodMenuOpen(false);
+                        }}
+                        className={`w-full min-h-[44px] px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent-soft)]/70 text-[var(--text-primary)] font-semibold'
+                            : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="w-4 flex items-center justify-center shrink-0">
+                            {active && <Check className="w-3.5 h-3.5 text-[var(--accent)]" />}
+                          </span>
+                          <span>{item.label}</span>
+                        </span>
+                        <span className="text-[11px] text-[var(--text-muted)]">{item.hint}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
 
         {/* Daily Date Controls */}
         {period === 'daily' && (
@@ -757,8 +1010,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
           </div>
         )}
-      </div>
+        </div>
+      )}
 
+      {/* SUB-ABA 1: RESUMO */}
+      {subTab === 'summary' && (
+        <>
       {/* Primary KPI Grid */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
@@ -1124,6 +1381,160 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           )}
         </div>
       </section>
+        </>
+      )}
+
+      {/* SUB-ABA 2: HISTÓRICO DE SERVIÇOS POR PERÍODO */}
+      {subTab === 'history' && (
+        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)]">
+                Histórico de Serviços
+              </h2>
+              <p className="text-xs text-[var(--text-muted)] capitalize">
+                {dateRange.label} · {filteredHistory.length}{' '}
+                {filteredHistory.length === 1 ? 'registro' : 'registros'}
+              </p>
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Buscar cliente ou serviço..."
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-9 pr-3 text-xs sm:text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          {/* Status Filter Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] max-w-xl">
+            {(
+              [
+                {id: 'all', label: `Todos (${historyCounts.all})`},
+                {id: 'completed', label: `Concluídos (${historyCounts.completed})`},
+                {id: 'scheduled', label: `Agendados (${historyCounts.scheduled})`},
+                {id: 'cancelled', label: `Cancelados (${historyCounts.cancelled})`},
+              ] as const
+            ).map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setHistoryStatus(st.id)}
+                className={`min-h-[38px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                  historyStatus === st.id
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <div className="py-8 text-center space-y-1">
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                Nenhum atendimento encontrado neste período.
+              </p>
+              <p className="text-xs text-[var(--text-muted)]">
+                Altere o período acima ou o filtro de status para ver outros registros.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {filteredHistory.map((apt) => {
+                const client = clientMap.get(apt.clientId);
+                const isCompleted = apt.status === 'completed';
+                const isCancelled = apt.status === 'cancelled';
+                const statusLabel = isCompleted
+                  ? 'Concluído'
+                  : isCancelled
+                    ? 'Cancelado'
+                    : 'Agendado';
+                const statusClass = isCompleted
+                  ? 'text-[var(--success)]'
+                  : isCancelled
+                    ? 'text-[var(--danger)]'
+                    : 'text-[var(--accent)]';
+
+                const paidValue = isCompleted
+                  ? (apt.depositPaid ? apt.depositAmount : 0) +
+                    (apt.completion?.remainingPaid ?? getRemainingAmount(apt)) +
+                    (apt.completion?.tipAmount ?? 0)
+                  : apt.totalPrice;
+
+                return (
+                  <div
+                    key={apt.id}
+                    className={`py-3.5 flex items-start sm:items-center justify-between gap-3 ${
+                      isCancelled ? 'opacity-70' : ''
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={!client}
+                      onClick={() => client && onOpenClient(client)}
+                      className="flex items-start sm:items-center gap-3 min-w-0 flex-1 text-left group cursor-pointer disabled:cursor-default"
+                    >
+                      <Avatar src={client?.photoUrl} name={client?.name || 'Cliente'} size="sm" />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors truncate">
+                          {client?.name || 'Cliente removida'}
+                        </div>
+                        <div className="text-xs text-[var(--text-secondary)] truncate">
+                          {apt.serviceNames.join(' + ')}
+                          {apt.packageName && ` · ${apt.packageName}`}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums">
+                          <span className="text-[var(--text-muted)]">
+                            {formatDateBR(apt.date)} · {apt.time}
+                          </span>
+                          <span aria-hidden="true" className="text-[var(--text-muted)]">
+                            ·
+                          </span>
+                          <span className={`font-semibold ${statusClass}`}>{statusLabel}</span>
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="text-right shrink-0 space-y-0.5">
+                      <div
+                        className={`font-numeric text-sm font-bold ${
+                          isCancelled
+                            ? 'text-[var(--text-muted)] line-through'
+                            : 'text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {apt.packageName && paidValue === 0
+                          ? 'Pacote'
+                          : formatCurrency(paidValue)}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {isCompleted
+                          ? apt.completion?.paymentMethod || 'Pago'
+                          : isCancelled
+                            ? apt.cancellation?.requestedBy === 'client'
+                              ? 'Pelo cliente'
+                              : 'Pela profissional'
+                            : apt.depositPaid
+                              ? `Sinal ${formatCurrency(apt.depositAmount)}`
+                              : 'A receber'}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* SUB-ABA 3: CALCULADORA DE GANHOS */}
+      {subTab === 'calculator' && <EarningsCalculator services={settings.services} />}
 
       {/* Modal: Nova Despesa */}
       <ModalSheet

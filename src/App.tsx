@@ -67,6 +67,8 @@ export default function App() {
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
   const [preselectedClientId, setPreselectedClientId] = useState<string | undefined>(undefined);
   const [preselectedDate, setPreselectedDate] = useState<string | undefined>(undefined);
+  const [preselectedTime, setPreselectedTime] = useState<string | undefined>(undefined);
+  const [preselectedFlexible, setPreselectedFlexible] = useState<boolean>(false);
 
   const [checkoutAppointment, setCheckoutAppointment] = useState<Appointment | null>(null);
   const [rescheduleCancelState, setRescheduleCancelState] = useState<{
@@ -335,10 +337,17 @@ export default function App() {
   );
 
   // Handlers: Appointments
-  const openNewAppointment = (date?: string, clientId?: string) => {
+  const openNewAppointment = (
+    date?: string,
+    clientId?: string,
+    time?: string,
+    flexible?: boolean
+  ) => {
     setEditingAppointment(null);
     setPreselectedDate(date);
     setPreselectedClientId(clientId);
+    setPreselectedTime(time);
+    setPreselectedFlexible(Boolean(flexible));
     setAppointmentModalOpen(true);
   };
 
@@ -804,9 +813,13 @@ export default function App() {
             onDisconnectGoogle={handleDisconnectGoogle}
             onSyncSingleAppointment={handleSyncSingleAppointment}
             onBulkSyncAppointments={handleBulkSyncAppointments}
-            onNewAppointment={(date) => openNewAppointment(date)}
+            onNewAppointment={(date, time, flexible) =>
+              openNewAppointment(date, undefined, time, flexible)
+            }
             onEditAppointment={(apt) => {
               setEditingAppointment(apt);
+              setPreselectedTime(undefined);
+              setPreselectedFlexible(false);
               setAppointmentModalOpen(true);
             }}
             onCheckoutAppointment={(apt) => setCheckoutAppointment(apt)}
@@ -823,6 +836,7 @@ export default function App() {
               setReceiptTarget({appointment: apt, clientId: client.id})
             }
             onOpenClient={(client) => setSelectedClientId(client.id)}
+            onNotify={notify}
           />
         )}
 
@@ -919,12 +933,17 @@ export default function App() {
           setAppointmentModalOpen(false);
           setEditingAppointment(null);
           setPreselectedClientId(undefined);
+          setPreselectedTime(undefined);
+          setPreselectedFlexible(false);
         }}
         clients={state.clients}
+        appointments={state.appointments}
         settings={state.settings}
         editingAppointment={editingAppointment}
         preselectedClientId={preselectedClientId}
         preselectedDate={preselectedDate}
+        preselectedTime={preselectedTime}
+        preselectedFlexible={preselectedFlexible}
         googleUser={googleUser}
         hasCalendarToken={hasCalendarToken}
         isGoogleAuthLoading={isGoogleAuthLoading}
@@ -954,6 +973,9 @@ export default function App() {
             ? state.clients.find((c) => c.id === rescheduleCancelState.appointment?.clientId)
             : undefined
         }
+        appointments={state.appointments}
+        clients={state.clients}
+        settings={state.settings}
         googleUser={googleUser}
         hasCalendarToken={hasCalendarToken}
         isGoogleAuthLoading={isGoogleAuthLoading}
