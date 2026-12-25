@@ -1,11 +1,13 @@
 import type {Client, StudioState} from '../types';
 import {createDefaultSettings, createEmptyState} from './seedData';
+import {sanitizeSafeImageUrl} from './utils';
 
 const DB_NAME = 'ju_sobrancelhas_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'studio_store';
 const STATE_KEY = 'studio_state_v1';
 const LS_FALLBACK_KEY = 'ju_sobrancelhas_state_v1';
+const PRE_CLOUD_BACKUP_KEY = 'ju_sobrancelhas_pre_cloud_backup_v1';
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -28,8 +30,15 @@ function openDB(): Promise<IDBDatabase> {
 export function normalizeClient(raw: Client): Client {
   return {
     ...raw,
+    photoUrl: sanitizeSafeImageUrl(raw.photoUrl),
     anamnesis: raw.anamnesis || {},
-    gallery: Array.isArray(raw.gallery) ? raw.gallery : [],
+    gallery: Array.isArray(raw.gallery)
+      ? raw.gallery.map((p) => ({
+          ...p,
+          beforeUrl: sanitizeSafeImageUrl(p.beforeUrl),
+          afterUrl: sanitizeSafeImageUrl(p.afterUrl),
+        }))
+      : [],
     packages: Array.isArray(raw.packages) ? raw.packages : [],
     loyaltyRedemptions: typeof raw.loyaltyRedemptions === 'number' ? raw.loyaltyRedemptions : 0,
   };
@@ -42,6 +51,11 @@ export function normalizeStudioSettings(
   return {
     ...defaults,
     ...(rawSettings || {}),
+    profilePhotoUrl:
+      sanitizeSafeImageUrl(rawSettings?.profilePhotoUrl) ?? defaults.profilePhotoUrl,
+    bannerPhotoUrl:
+      sanitizeSafeImageUrl(rawSettings?.bannerPhotoUrl) ?? defaults.bannerPhotoUrl,
+    backgroundPhotoUrl: sanitizeSafeImageUrl(rawSettings?.backgroundPhotoUrl) || '',
     services:
       rawSettings?.services && rawSettings.services.length > 0
         ? rawSettings.services
@@ -212,10 +226,36 @@ export async function saveStudioState(state: StudioState): Promise<void> {
   }
 }
 
+export async function clearLocalStudioStorage(): Promise<void> {
+  try {
+    localStorage.removeItem(LS_FALLBACK_KEY);
+    localStorage.removeItem(PRE_CLOUD_BACKUP_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.delete(STATE_KEY);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    // Ignore IndexedDB cleanup error if unsupported
+  }
+}
+
 export function validateBackupJson(jsonString: string): StudioState {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonString);
+    parsed = JSON.parse(jsonString, (key, value) => {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return undefined;
+      }
+      return value;
+    });
   } catch {
     throw new Error('Arquivo JSON inválido.');
   }

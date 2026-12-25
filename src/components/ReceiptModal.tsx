@@ -71,7 +71,9 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       loyaltyEnabled && loyaltyProgress >= goal
         ? `Você completou seu cartão fidelidade (${settings.loyaltyRewardLabel})!`
         : '',
-      `Obrigada pela preferência! — ${settings.professionalName}`,
+      settings.professionalName.trim() || settings.studioName.trim()
+        ? `Obrigada pela preferência! — ${settings.professionalName.trim() || settings.studioName.trim()}`
+        : 'Obrigada pela preferência!',
     ].filter(Boolean);
 
     return {
@@ -217,7 +219,12 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     ctx.textAlign = 'center';
     ctx.fillStyle = textMuted;
     ctx.font = 'italic 22px Georgia, serif';
-    ctx.fillText(`Obrigada pela preferência — ${settings.professionalName}`, width / 2, height - 92);
+    const receiptSignature = settings.professionalName.trim() || settings.studioName.trim();
+    ctx.fillText(
+      receiptSignature ? `Obrigada pela preferência — ${receiptSignature}` : 'Obrigada pela preferência',
+      width / 2,
+      height - 92
+    );
 
     ctx.font = '400 16px sans-serif';
     ctx.fillText(settings.defaultAddress.slice(0, 62), width / 2, height - 60);

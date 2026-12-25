@@ -1026,3 +1026,223 @@ export async function replaceAllStudioDataInCloud(
     handleFirestoreError(err, OperationType.WRITE, `${basePath}/replaceAll`);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Access Control (Server-Enforced Email Allowlist)
+// ---------------------------------------------------------------------------
+
+export const ADMIN_EMAIL = 'mj.vitorrodrigues@gmail.com';
+export const PRIMARY_STUDIO_EMAIL = 'jusobrancelhasrj@gmail.com';
+export const ALLOWED_EMAIL_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+
+export interface AllowedAccountEntry {
+  email: string;
+  label?: string;
+  active: boolean;
+  addedBy: string;
+}
+
+export function normalizeAccountEmail(email: string): string {
+  return (email || '').trim().toLowerCase();
+}
+
+export function isAdminEmail(email?: string | null): boolean {
+  return Boolean(email && normalizeAccountEmail(email) === ADMIN_EMAIL);
+}
+
+/**
+ * Verifies whether the signed-in Google email is authorized by the server allowlist.
+ * Admin passes immediately; primary studio email is authorized by default unless revoked (`active: false`);
+ * all other emails require an active document in `/allowedAccounts/{email}`.
+ */
+export async function checkAccountAuthorization(email: string): Promise<boolean> {
+  const norm = normalizeAccountEmail(email);
+  if (isAdminEmail(norm)) return true;
+  if (!ALLOWED_EMAIL_REGEX.test(norm) || norm.length > 200) return false;
+
+  const path = `allowedAccounts/${norm}`;
+  try {
+    const snap = await getDoc(doc(db, 'allowedAccounts', norm));
+    if (!snap.exists()) {
+      return norm === PRIMARY_STUDIO_EMAIL;
+    }
+    return snap.data()?.active !== false;
+  } catch (err) {
+    const code = (err as {code?: string})?.code;
+    if (code === 'permission-denied') {
+      return false;
+    }
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export function subscribeAllowedAccounts(
+  onChange: (entries: AllowedAccountEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'allowedAccounts';
+  return onSnapshot(
+    query(collection(db, path), limit(200)),
+    (snap) => {
+      const list: AllowedAccountEntry[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            email: String(data.email || d.id),
+            label: typeof data.label === 'string' ? data.label : undefined,
+            active: data.active !== false,
+            addedBy: String(data.addedBy || ADMIN_EMAIL),
+          };
+        })
+        .sort((a, b) => a.email.localeCompare(b.email));
+      onChange(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function addAllowedAccount(
+  adminEmail: string,
+  targetEmail: string,
+  label?: string
+): Promise<void> {
+  const norm = normalizeAccountEmail(targetEmail);
+  if (!ALLOWED_EMAIL_REGEX.test(norm) || norm.length < 5 || norm.length > 200) {
+    throw new Error('Digite um endereço de e-mail Google válido.');
+  }
+  if (isAdminEmail(norm)) {
+    throw new Error('Este e-mail já é o administrador principal permanente.');
+  }
+
+  const path = `allowedAccounts/${norm}`;
+  const ref = doc(db, 'allowedAccounts', norm);
+  const cleanLabel = optionalString(label?.trim(), 80);
+
+  try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      await updateDoc(ref, {
+        active: true,
+        label: cleanLabel ?? deleteField(),
+        addedBy: normalizeAccountEmail(adminEmail),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const payload: Record<string, unknown> = {
+      email: norm,
+      active: true,
+      addedBy: normalizeAccountEmail(adminEmail),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (cleanLabel) {
+      payload.label = cleanLabel;
+    }
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function removeAllowedAccount(
+  adminEmail: string,
+  targetEmail: string
+): Promise<void> {
+  const norm = normalizeAccountEmail(targetEmail);
+  if (!ALLOWED_EMAIL_REGEX.test(norm) || isAdminEmail(norm)) return;
+  const path = `allowedAccounts/${norm}`;
+  const ref = doc(db, 'allowedAccounts', norm);
+
+  // For the primary built-in email, mark active: false so server rules revoke default access too
+  if (norm === PRIMARY_STUDIO_EMAIL) {
+    try {
+      const existingSnap = await getDoc(ref);
+      if (existingSnap.exists()) {
+        await updateDoc(ref, {
+          active: false,
+          addedBy: normalizeAccountEmail(adminEmail),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          email: norm,
+          active: false,
+          addedBy: normalizeAccountEmail(adminEmail),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, path);
+    }
+  }
+
+  try {
+    await deleteDoc(ref);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Public App Config (Admin-Managed Real-Time Demo Mode Switch)
+// ---------------------------------------------------------------------------
+
+export interface PublicAppConfigState {
+  demoModeEnabled: boolean;
+  fromServer: boolean;
+}
+
+/**
+ * Subscribes in real time to `/appConfig/public` including cache metadata.
+ * `fromServer` is strictly true ONLY when confirmed live from the Firestore server
+ * (prevents offline / airplane-mode / installed-PWA cache bypasses).
+ */
+export function subscribePublicAppConfig(
+  onUpdate: (config: PublicAppConfigState) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'appConfig/public';
+  return onSnapshot(
+    doc(db, 'appConfig', 'public'),
+    {includeMetadataChanges: true},
+    (snap) => {
+      const fromServer = !snap.metadata.fromCache;
+      const demoModeEnabled = snap.exists() && snap.data()?.demoModeEnabled === true;
+      onUpdate({demoModeEnabled, fromServer});
+    },
+    (err) => {
+      onUpdate({demoModeEnabled: false, fromServer: false});
+      try {
+        handleFirestoreError(err, OperationType.GET, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+/**
+ * Admin-only toggle for unauthenticated Demo Mode (`/appConfig/public`).
+ */
+export async function setDemoModeEnabled(enabled: boolean): Promise<void> {
+  const path = 'appConfig/public';
+  const ref = doc(db, 'appConfig', 'public');
+  try {
+    await setDoc(ref, {
+      demoModeEnabled: Boolean(enabled),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}

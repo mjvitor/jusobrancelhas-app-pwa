@@ -471,9 +471,83 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AllowedAccount": {
+      "title": "AllowedAccount",
+      "description": "Authorized Google account email permitted by the administrator to access the studio database.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 200,
+          "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$",
+          "description": "Lowercase Google email address authorized for access."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional note identifying the person or device."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this email is currently authorized (false revokes built-in default access)."
+        },
+        "addedBy": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Admin email that authorized this account."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when authorization was granted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "email",
+        "addedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicAppConfig": {
+      "title": "PublicAppConfig",
+      "description": "Minimal non-sensitive public flag document controlling whether unauthenticated Demo Mode is currently enabled by the administrator.",
+      "type": "object",
+      "properties": {
+        "demoModeEnabled": {
+          "type": "boolean",
+          "description": "Whether visitors without a Google account can enter the isolated fictitious Demo Mode."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the Demo Mode setting was last toggled."
+        }
+      },
+      "required": [
+        "demoModeEnabled",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PublicAppConfig" },
+      "description": "Single public config document (/appConfig/public) readable by all clients and writable only by the administrator."
+    },
+    "/allowedAccounts/{emailId}": {
+      "schema": { "$ref": "#/entities/AllowedAccount" },
+      "description": "Admin-managed allowlist of Google emails permitted to access the application."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserStudio" },
       "description": "Root studio document containing studio settings and account metadata for each authenticated professional."

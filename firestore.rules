@@ -19,12 +19,42 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'mj.vitorrodrigues@gmail.com';
+    }
+
+    function isPrimaryStudioUser() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'jusobrancelhasrj@gmail.com' &&
+        (!exists(/databases/$(database)/documents/allowedAccounts/jusobrancelhasrj@gmail.com) ||
+          get(/databases/$(database)/documents/allowedAccounts/jusobrancelhasrj@gmail.com).data.active != false);
+    }
+
+    function isAllowedAccount() {
+      return isAdmin() ||
+        isPrimaryStudioUser() ||
+        (isVerifiedUser() &&
+          request.auth.token.email is string &&
+          exists(/databases/$(database)/documents/allowedAccounts/$(request.auth.token.email.lower())) &&
+          get(/databases/$(database)/documents/allowedAccounts/$(request.auth.token.email.lower())).data.active != false);
+    }
+
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isAllowedAccount() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string &&
+        id.size() >= 5 &&
+        id.size() <= 200 &&
+        id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
     function incoming() {
@@ -220,6 +250,78 @@ service cloud.firestore {
         data.localCreatedAt is string && data.localCreatedAt.size() <= 40 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidAllowedAccount(data, emailId) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'label', 'active', 'addedBy', 'createdAt', 'updatedAt']) &&
+        isValidEmailId(data.email) &&
+        data.email == emailId &&
+        isOptionalString(data, 'label', 80) &&
+        (!('active' in data) || data.active is bool) &&
+        data.addedBy is string &&
+        data.addedBy.size() >= 5 &&
+        data.addedBy.size() <= 200 &&
+        data.addedBy == request.auth.token.email.lower() &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicAppConfig(data) {
+      return data.keys().hasAll(['demoModeEnabled', 'updatedAt']) &&
+        data.keys().hasOnly(['demoModeEnabled', 'updatedAt']) &&
+        data.demoModeEnabled is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Public Non-Sensitive App Config: /appConfig/public (Admin-Managed Demo Mode)
+    // -------------------------------------------------------------------------
+    match /appConfig/{configId} {
+      allow get: if configId == 'public';
+      allow list: if false;
+
+      allow create: if isAdmin() &&
+        configId == 'public' &&
+        isValidPublicAppConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        configId == 'public' &&
+        isValidPublicAppConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['demoModeEnabled', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Admin-Managed Email Allowlist: /allowedAccounts/{emailId}
+    // -------------------------------------------------------------------------
+    match /allowedAccounts/{emailId} {
+      allow get: if isValidEmailId(emailId) && (
+        isAdmin() ||
+        (isVerifiedUser() &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidEmailId(emailId) &&
+        isValidAllowedAccount(incoming(), emailId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidEmailId(emailId) &&
+        isValidAllowedAccount(incoming(), emailId) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'addedBy', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidEmailId(emailId);
     }
 
     // -------------------------------------------------------------------------

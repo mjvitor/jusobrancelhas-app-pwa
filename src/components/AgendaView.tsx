@@ -37,6 +37,7 @@ import {
   getDayAvailability,
   getRemainingAmount,
   hasAnyWorkingShifts,
+  sanitizeSafeHttpUrl,
   toDateKey,
 } from '../lib/utils';
 import {Avatar} from './Avatar';
@@ -297,7 +298,10 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                   {settings.studioName}
                 </h1>
                 <p className="text-xs sm:text-sm text-white/85 truncate mt-0.5">
-                  Olá, {settings.professionalName} · {todaySummary.scheduled} agendado
+                  {settings.professionalName.trim()
+                    ? `Olá, ${settings.professionalName.trim()}`
+                    : 'Olá'}{' '}
+                  · {todaySummary.scheduled} agendado
                   {todaySummary.scheduled === 1 ? '' : 's'} hoje
                   {todaySummary.toReceive > 0 && (
                     <span className="tabular-nums">
@@ -944,7 +948,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                       <>
                         {apt.googleCalendarEventId ? (
                           <a
-                            href={apt.googleCalendarEventLink || calUrl}
+                            href={sanitizeSafeHttpUrl(apt.googleCalendarEventLink) || calUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             title="Ver evento sincronizado na Google Agenda"

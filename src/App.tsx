@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   BarChart3,
   CalendarDays,
+  Eye,
+  LogOut,
   Plus,
   Settings,
   Users,
@@ -20,9 +22,9 @@ import type {
   StudioSettings,
   StudioState,
 } from './types';
-import {loadStudioState, saveStudioState} from './lib/db';
+import {clearLocalStudioStorage, loadStudioState, saveStudioState} from './lib/db';
 import {createEmptyState, createSeedState} from './lib/seedData';
-import {generateId, THEME_OPTIONS, toDateKey} from './lib/utils';
+import {generateId, sanitizeSafeImageUrl, THEME_OPTIONS, toDateKey} from './lib/utils';
 import {
   CalendarAuthError,
   createGoogleCalendarEvent,
@@ -35,6 +37,7 @@ import {
 } from './lib/googleCalendar';
 import {
   bootstrapUserCloudStudio,
+  checkAccountAuthorization,
   completeServiceInCloud,
   deleteClientFromCloud,
   deleteExpenseFromCloud,
@@ -46,8 +49,11 @@ import {
   saveExpenseToCloud,
   saveGalleryPhotoToCloud,
   saveSettingsToCloud,
+  setDemoModeEnabled,
   subscribeCloudStudio,
+  subscribePublicAppConfig,
   type CloudSyncStatus,
+  type PublicAppConfigState,
 } from './lib/cloudSync';
 import {AgendaView} from './components/AgendaView';
 import {ClientsView} from './components/ClientsView';
@@ -79,19 +85,29 @@ export default function App() {
   const [hasCalendarToken, setHasCalendarToken] = useState(false);
   const [isGoogleAuthLoading, setIsGoogleAuthLoading] = useState(false);
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('offline');
-  const [localOnlyMode, setLocalOnlyMode] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('ju_local_only_mode') === '1';
-    } catch {
-      return false;
-    }
+  const [accessState, setAccessState] = useState<'idle' | 'checking' | 'authorized' | 'denied'>(
+    'idle'
+  );
+  const [publicConfig, setPublicConfig] = useState<PublicAppConfigState>({
+    demoModeEnabled: false,
+    fromServer: false,
   });
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [isInDemoMode, setIsInDemoMode] = useState(false);
+  const [showDemoSeedPrompt, setShowDemoSeedPrompt] = useState(false);
+  const wasInDemoModeRef = useRef(false);
+  const [isTogglingDemoMode, setIsTogglingDemoMode] = useState(false);
   const activeCloudUidRef = useRef<string | null>(null);
   const previousCloudUidRef = useRef<string | null>(null);
   const settingsDebounceRef = useRef<number | null>(null);
   const [syncingAppointmentIds, setSyncingAppointmentIds] = useState<string[]>([]);
   const [isBulkSyncing, setIsBulkSyncing] = useState(false);
   const inFlightSyncIdsRef = useRef<Set<string>>(new Set());
+
+  const effectiveDemoModeAllowed =
+    publicConfig.demoModeEnabled && publicConfig.fromServer && isOnline;
 
   // Modals state
   const [appointmentModalOpen, setAppointmentModalOpen] = useState(false);
@@ -143,9 +159,95 @@ export default function App() {
 
   useEffect(() => {
     stateRef.current = state;
-    if (!state) return;
+    if (!state || isInDemoMode || !googleUser || accessState !== 'authorized') return;
     saveStudioState(state);
-  }, [state]);
+  }, [state, isInDemoMode, googleUser, accessState]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribePublicAppConfig((cfg) => {
+      setPublicConfig(cfg);
+    });
+    return unsubscribe;
+  }, []);
+
+  const exitDemoMode = useCallback(
+    (reasonMessage?: string) => {
+      wasInDemoModeRef.current = false;
+      setIsInDemoMode(false);
+      setShowDemoSeedPrompt(false);
+      setSelectedClientId(null);
+      setAppointmentModalOpen(false);
+      setEditingAppointment(null);
+      setCheckoutAppointment(null);
+      setRescheduleCancelState({mode: null, appointment: null});
+      setClientModalOpen(false);
+      setEditingClient(null);
+      setWhatsappTarget(null);
+      setReceiptTarget(null);
+      const empty = createEmptyState();
+      stateRef.current = empty;
+      setState(empty);
+      void clearLocalStudioStorage();
+      if (reasonMessage) {
+        notify(reasonMessage);
+      }
+    },
+    [notify]
+  );
+
+  // Real-time enforcement: immediately kick out Demo Mode if disabled by admin or device goes offline
+  useEffect(() => {
+    if (!isInDemoMode) return;
+    if (!isOnline) {
+      exitDemoMode('Modo teste bloqueado sem internet. Conecte-se para continuar.');
+      return;
+    }
+    if (!publicConfig.demoModeEnabled || !publicConfig.fromServer) {
+      exitDemoMode('Modo teste desativado pelo administrador.');
+    }
+  }, [isInDemoMode, isOnline, publicConfig.demoModeEnabled, publicConfig.fromServer, exitDemoMode]);
+
+  const handleEnterDemoMode = useCallback(() => {
+    if (!effectiveDemoModeAllowed) {
+      notify('O modo teste não está liberado no momento.');
+      return;
+    }
+    wasInDemoModeRef.current = true;
+    setIsInDemoMode(true);
+    setState(createEmptyState());
+    setActiveTab('agenda');
+    setShowDemoSeedPrompt(true);
+  }, [effectiveDemoModeAllowed, notify]);
+
+  const handleToggleDemoMode = useCallback(
+    async (nextEnabled: boolean) => {
+      setIsTogglingDemoMode(true);
+      try {
+        await setDemoModeEnabled(nextEnabled);
+        notify(
+          nextEnabled
+            ? 'Modo teste ativado! Visitantes já podem testar com dados fictícios.'
+            : 'Modo teste desativado! Acesso sem conta bloqueado imediatamente.'
+        );
+      } catch {
+        notify('Não foi possível alterar o modo teste agora.');
+      } finally {
+        setIsTogglingDemoMode(false);
+      }
+    },
+    [notify]
+  );
 
   useEffect(() => {
     const unsubscribe = subscribeGoogleAuthState((user, hasToken) => {
@@ -154,24 +256,27 @@ export default function App() {
       setHasCalendarToken(hasToken);
       setAuthReady(true);
       if (user) {
-        setLocalOnlyMode(false);
-        try {
-          sessionStorage.removeItem('ju_local_only_mode');
-        } catch {
-          // ignore
+        if (wasInDemoModeRef.current) {
+          const empty = createEmptyState();
+          stateRef.current = empty;
+          setState(empty);
         }
+        setIsInDemoMode(false);
+      } else {
+        setAccessState('idle');
       }
     });
     return unsubscribe;
   }, []);
 
-  // Real-time Firestore Cloud Sync lifecycle (runs only when authReady && localLoaded && signed in)
+  // Real-time Firestore Cloud Sync lifecycle (verifies server allowlist first)
   useEffect(() => {
     if (!authReady || !localLoaded) return;
 
     if (!googleUser) {
       activeCloudUidRef.current = null;
       setCloudStatus('offline');
+      setAccessState('idle');
       return;
     }
 
@@ -179,17 +284,38 @@ export default function App() {
     let unsubCloud: (() => void) | null = null;
     const currentUser = googleUser;
 
+    setAccessState('checking');
     setCloudStatus('connecting');
 
     const startSync = async () => {
       try {
+        const isAllowed = await checkAccountAuthorization(currentUser.email);
+        if (cancelled) return;
+
+        if (!isAllowed) {
+          activeCloudUidRef.current = null;
+          setAccessState('denied');
+          setCloudStatus('offline');
+          await clearLocalStudioStorage();
+          setState(createEmptyState());
+          return;
+        }
+
+        setAccessState('authorized');
+
+        const comingFromDemo = wasInDemoModeRef.current;
+        wasInDemoModeRef.current = false;
         const switchedFromAnotherCloudAccount =
           Boolean(previousCloudUidRef.current) &&
           previousCloudUidRef.current !== currentUser.uid;
         previousCloudUidRef.current = currentUser.uid;
-        const localSnapshot = switchedFromAnotherCloudAccount
-          ? createEmptyState()
-          : stateRef.current || createEmptyState();
+        if (switchedFromAnotherCloudAccount || comingFromDemo) {
+          await clearLocalStudioStorage();
+        }
+        const localSnapshot =
+          switchedFromAnotherCloudAccount || comingFromDemo
+            ? createEmptyState()
+            : stateRef.current || createEmptyState();
         const result = await bootstrapUserCloudStudio(currentUser, localSnapshot);
         if (cancelled) return;
 
@@ -245,6 +371,14 @@ export default function App() {
       }
     };
   }, [authReady, localLoaded, googleUser?.uid, notify]);
+
+  useEffect(() => {
+    const activeStudioName =
+      (googleUser && accessState === 'authorized') || isInDemoMode
+        ? state?.settings.studioName?.trim()
+        : '';
+    document.title = `${activeStudioName || 'SEU STUDIO'} — Gestão de Estúdio`;
+  }, [googleUser, accessState, isInDemoMode, state?.settings.studioName]);
 
   useEffect(() => {
     if (!state) return;
@@ -495,16 +629,12 @@ export default function App() {
       setGoogleUser(null);
       setHasCalendarToken(false);
       setCloudStatus('offline');
-      setLocalOnlyMode(false);
-      try {
-        sessionStorage.removeItem('ju_local_only_mode');
-      } catch {
-        // ignore
-      }
+      setAccessState('idle');
       if (wasCloud) {
+        await clearLocalStudioStorage();
         setState(createEmptyState());
       }
-      notify('Conta Google desconectada. Seus dados continuam seguros na nuvem.');
+      notify('Conta Google desconectada. Os dados locais deste navegador foram limpos e continuam seguros na nuvem.');
     } catch {
       notify('Não foi possível desconectar agora.');
     }
@@ -985,7 +1115,7 @@ export default function App() {
   };
 
   const handleRestoreDemoData = () => {
-    const seeded = createSeedState();
+    const seeded = createSeedState(state?.settings);
     setState(seeded);
     if (activeCloudUidRef.current && googleUserRef.current) {
       const userSnap = googleUserRef.current;
@@ -999,37 +1129,44 @@ export default function App() {
     setActiveTab('config');
   };
 
-  if (!state || !authReady) {
+  if (!state || !authReady || (googleUser && accessState === 'checking')) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
         <div className="text-center space-y-2">
           <div className="font-display text-2xl font-semibold text-[var(--text-primary)]">
-            JU SOBRANCELHAS
+            SEU STUDIO
           </div>
-          <p className="text-xs">Carregando estúdio...</p>
+          <p className="text-xs">
+            {googleUser && accessState === 'checking'
+              ? 'Verificando permissão de acesso...'
+              : 'Carregando estúdio...'}
+          </p>
         </div>
       </div>
     );
   }
 
-  const hasLocalRecords =
-    state.clients.length > 0 || state.appointments.length > 0 || state.expenses.length > 0;
-
-  // Show clean Google Login gate on a fresh/second device (or right after Sign Out)
-  if (!googleUser && !localOnlyMode && !hasLocalRecords) {
+  if (googleUser && accessState === 'denied') {
     return (
       <CloudLoginGate
-        studioName={state.settings.studioName}
+        studioName="SEU STUDIO"
         isLoading={isGoogleAuthLoading}
+        unauthorizedEmail={googleUser.email}
+        onSignInGoogle={() => handleSwitchGoogleAccount()}
+        onSignOut={handleDisconnectGoogle}
+      />
+    );
+  }
+
+  if (!googleUser && !isInDemoMode) {
+    return (
+      <CloudLoginGate
+        studioName="SEU STUDIO"
+        isLoading={isGoogleAuthLoading}
+        demoModeEnabled={effectiveDemoModeAllowed}
+        noticeMessage={toast}
         onSignInGoogle={() => handleConnectGoogle()}
-        onContinueLocal={() => {
-          setLocalOnlyMode(true);
-          try {
-            sessionStorage.setItem('ju_local_only_mode', '1');
-          } catch {
-            // ignore
-          }
-        }}
+        onEnterDemoMode={handleEnterDemoMode}
       />
     );
   }
@@ -1061,7 +1198,7 @@ export default function App() {
     },
   ];
 
-  const hasBgPhoto = Boolean(state.settings.backgroundPhotoUrl);
+  const safeBgPhotoUrl = sanitizeSafeImageUrl(state.settings.backgroundPhotoUrl);
   const receiptClient = receiptTarget
     ? state.clients.find((c) => c.id === receiptTarget.clientId)
     : undefined;
@@ -1073,13 +1210,34 @@ export default function App() {
 
   return (
     <div className="relative min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
-      {hasBgPhoto && (
+      {safeBgPhotoUrl && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-0 pointer-events-none bg-cover bg-center"
-          style={{backgroundImage: `url(${state.settings.backgroundPhotoUrl})`}}
+          style={{backgroundImage: `url("${safeBgPhotoUrl}")`}}
         >
           <div className="w-full h-full bg-[var(--bg-canvas)]/88 backdrop-blur-[2px]" />
+        </div>
+      )}
+
+      {isInDemoMode && (
+        <div className="relative z-40 bg-[var(--accent)] text-[var(--accent-ink)] px-4 py-2 text-xs font-medium">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                Modo Teste — ambiente isolado (não conectado à conta real)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => exitDemoMode('Você saiu do modo teste.')}
+              className="px-2.5 py-1 rounded-lg bg-black/15 hover:bg-black/25 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+            >
+              <LogOut className="w-3 h-3" />
+              <span>Sair do teste</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -1091,7 +1249,7 @@ export default function App() {
             onClick={() => setActiveTab('agenda')}
             className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {state.settings.studioName || 'JU SOBRANCELHAS'}
+            {state.settings.studioName || 'SEU STUDIO'}
           </button>
 
           <nav
@@ -1222,6 +1380,9 @@ export default function App() {
             onConnectGoogle={handleConnectGoogle}
             onSwitchGoogleAccount={handleSwitchGoogleAccount}
             onDisconnectGoogle={handleDisconnectGoogle}
+            demoModeEnabled={publicConfig.demoModeEnabled}
+            isTogglingDemoMode={isTogglingDemoMode}
+            onToggleDemoMode={handleToggleDemoMode}
           />
         )}
       </main>
@@ -1378,6 +1539,57 @@ export default function App() {
         settings={state.settings}
         onNotify={notify}
       />
+
+      {isInDemoMode && showDemoSeedPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo-seed-prompt-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs px-4 py-6"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-xl space-y-5 animate-sheet">
+            <div className="space-y-2 text-center">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
+                <Eye className="w-6 h-6" />
+              </div>
+              <h2
+                id="demo-seed-prompt-title"
+                className="font-display text-2xl font-semibold text-[var(--text-primary)]"
+              >
+                Deseja carregar os dados fictícios para o teste?
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                Você pode preencher o aplicativo com clientes, agendamentos e despesas de exemplo
+                para explorar, ou começar com tudo vazio para testar cadastrando do zero.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setState(createSeedState(state.settings));
+                  setShowDemoSeedPrompt(false);
+                  notify('Dados fictícios carregados para o teste.');
+                }}
+                className="w-full min-h-[46px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Sim, carregar dados fictícios
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDemoSeedPrompt(false);
+                  notify('Modo teste iniciado vazio.');
+                }}
+                className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs sm:text-sm font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
+              >
+                Não, começar vazio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

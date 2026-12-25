@@ -9,6 +9,7 @@ import {
   Clock,
   Database,
   Download,
+  Eye,
   FileSpreadsheet,
   Image as ImageIcon,
   LogOut,
@@ -19,6 +20,7 @@ import {
   Plus,
   RotateCcw,
   Scissors,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
@@ -47,7 +49,16 @@ import {exportStudioToExcel} from '../lib/exportExcel';
 import {Avatar} from './Avatar';
 import {PWAInstallButton} from './PWAInstallButton';
 import {GoogleSignInButton} from './GoogleSignInButton';
-import type {CloudSyncStatus} from '../lib/cloudSync';
+import {
+  addAllowedAccount,
+  ADMIN_EMAIL,
+  isAdminEmail,
+  PRIMARY_STUDIO_EMAIL,
+  removeAllowedAccount,
+  subscribeAllowedAccounts,
+  type AllowedAccountEntry,
+  type CloudSyncStatus,
+} from '../lib/cloudSync';
 
 interface SettingsViewProps {
   state: StudioState;
@@ -65,6 +76,9 @@ interface SettingsViewProps {
   onConnectGoogle: () => Promise<boolean>;
   onSwitchGoogleAccount: () => Promise<boolean>;
   onDisconnectGoogle: () => Promise<void>;
+  demoModeEnabled: boolean;
+  isTogglingDemoMode: boolean;
+  onToggleDemoMode: (enabled: boolean) => Promise<void>;
 }
 
 const TEMPLATE_VARS = ['{nome}', '{servico}', '{data}', '{hora}', '{local}', '{valor_restante}'];
@@ -85,6 +99,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onConnectGoogle,
   onSwitchGoogleAccount,
   onDisconnectGoogle,
+  demoModeEnabled,
+  isTogglingDemoMode,
+  onToggleDemoMode,
 }) => {
   const {settings} = state;
 
@@ -126,6 +143,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Confirmations
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSeed, setConfirmSeed] = useState(false);
+
+  // Admin-only Authorized Emails management
+  const userIsAdmin = isAdminEmail(googleUser?.email);
+  const [allowedAccounts, setAllowedAccounts] = useState<AllowedAccountEntry[]>([]);
+  const [newAllowedEmail, setNewAllowedEmail] = useState('');
+  const [newAllowedLabel, setNewAllowedLabel] = useState('');
+  const [isSavingAllowedEmail, setIsSavingAllowedEmail] = useState(false);
+  const [confirmRemoveEmail, setConfirmRemoveEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!userIsAdmin) {
+      setAllowedAccounts([]);
+      return;
+    }
+    const unsubscribe = subscribeAllowedAccounts(
+      (entries) => setAllowedAccounts(entries),
+      () => onNotify('Não foi possível carregar a lista de e-mails autorizados.')
+    );
+    return unsubscribe;
+  }, [userIsAdmin, onNotify]);
+
+  const handleAddAllowedEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!googleUser?.email || !newAllowedEmail.trim()) return;
+    setIsSavingAllowedEmail(true);
+    try {
+      await addAllowedAccount(googleUser.email, newAllowedEmail, newAllowedLabel);
+      setNewAllowedEmail('');
+      setNewAllowedLabel('');
+      setConfirmRemoveEmail(null);
+      onNotify('E-mail autorizado com sucesso! Já pode fazer login.');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Não foi possível autorizar este e-mail.'
+      );
+    } finally {
+      setIsSavingAllowedEmail(false);
+    }
+  };
+
+  const handleRemoveAllowedEmail = async (email: string) => {
+    if (!googleUser?.email) return;
+    try {
+      await removeAllowedAccount(googleUser.email, email);
+      setConfirmRemoveEmail(null);
+      onNotify(`Acesso de ${email} removido.`);
+    } catch {
+      onNotify('Não foi possível remover este e-mail agora.');
+    }
+  };
+
+  const primaryAccountDoc = allowedAccounts.find((e) => e.email === PRIMARY_STUDIO_EMAIL);
+  const isPrimaryAuthorized = primaryAccountDoc ? primaryAccountDoc.active : true;
+  const activeExtraAccounts = allowedAccounts.filter(
+    (e) => e.email !== PRIMARY_STUDIO_EMAIL && e.active
+  );
 
   // Loyalty goal local string state (prevents mobile keyboard snapping back to 5 when clearing)
   const [loyaltyGoalInput, setLoyaltyGoalInput] = useState(String(settings.loyaltyGoal));
@@ -677,7 +750,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center gap-3">
                   <Avatar
                     src={settings.profilePhotoUrl}
-                    name={settings.professionalName}
+                    name={settings.professionalName || settings.studioName || 'SEU STUDIO'}
                     size="lg"
                   />
                   <div>
@@ -2170,6 +2243,197 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               )}
             </div>
+
+            {userIsAdmin && (
+              <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+                <div>
+                  <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-[var(--accent)]" />
+                    <span>Controle de Acesso (E-mails Autorizados)</span>
+                  </h2>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
+                    Painel exclusivo do administrador. Somente os e-mails abaixo podem entrar no
+                    aplicativo; qualquer outro Google é bloqueado automaticamente no servidor.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span>Modo Teste (Acesso sem conta)</span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                      {demoModeEnabled
+                        ? 'Ativo: visitantes podem abrir um ambiente de demonstração isolado com dados fictícios. Ao desligar, quem estiver testando é desconectado na hora.'
+                        : 'Desativado: ninguém sem conta autorizada consegue abrir o aplicativo (nem offline ou instalado).'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={demoModeEnabled}
+                    disabled={isTogglingDemoMode}
+                    onClick={() => {
+                      void onToggleDemoMode(!demoModeEnabled);
+                    }}
+                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer disabled:opacity-60 ${
+                      demoModeEnabled
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    <span
+                      className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
+                        demoModeEnabled
+                          ? 'bg-[var(--accent)] justify-end'
+                          : 'bg-[var(--border-hairline)] justify-start'
+                      }`}
+                    >
+                      <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+                    </span>
+                    <span>
+                      {isTogglingDemoMode ? 'Salvando...' : demoModeEnabled ? 'Ativo' : 'Desativado'}
+                    </span>
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleAddAllowedEmail}
+                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-2.5"
+                >
+                  <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                    Liberar novo e-mail Google
+                  </div>
+                  <input
+                    type="email"
+                    required
+                    placeholder="exemplo@gmail.com"
+                    value={newAllowedEmail}
+                    onChange={(e) => setNewAllowedEmail(e.target.value)}
+                    className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      maxLength={80}
+                      placeholder="Identificação opcional (ex: Tablet, Assistente)"
+                      value={newAllowedLabel}
+                      onChange={(e) => setNewAllowedLabel(e.target.value)}
+                      className="flex-1 min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingAllowedEmail}
+                      className="min-h-[42px] px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{isSavingAllowedEmail ? 'Salvando...' : 'Autorizar'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                        {ADMIN_EMAIL}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        Administrador principal (permanente)
+                      </div>
+                    </div>
+                  </div>
+
+                  {isPrimaryAuthorized && (
+                    <div className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {PRIMARY_STUDIO_EMAIL}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {primaryAccountDoc?.label || 'Profissional principal (liberado)'}
+                        </div>
+                      </div>
+                      {confirmRemoveEmail === PRIMARY_STUDIO_EMAIL ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleRemoveAllowedEmail(PRIMARY_STUDIO_EMAIL);
+                            }}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[var(--danger)] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Confirmar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveEmail(null)}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveEmail(PRIMARY_STUDIO_EMAIL)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-[var(--danger)]/30 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger)]/10 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remover</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {activeExtraAccounts.map((entry) => (
+                    <div
+                      key={entry.email}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {entry.email}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {entry.label || 'E-mail autorizado'}
+                        </div>
+                      </div>
+                      {confirmRemoveEmail === entry.email ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleRemoveAllowedEmail(entry.email);
+                            }}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[var(--danger)] text-white text-xs font-semibold cursor-pointer"
+                          >
+                            Confirmar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveEmail(null)}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveEmail(entry.email)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-[var(--danger)]/30 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger)]/10 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remover</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
               <div>

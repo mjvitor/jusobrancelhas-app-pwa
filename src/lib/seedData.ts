@@ -8,8 +8,8 @@ const CLIENT_AVATAR_2 = '/src/assets/images/client_avatar_2_1798162640450.jpg';
 
 export function createDefaultSettings(): StudioSettings {
   return {
-    studioName: 'JU SOBRANCELHAS',
-    professionalName: 'Ju',
+    studioName: 'SEU STUDIO',
+    professionalName: '',
     defaultAddress: '',
     profilePhotoUrl: DEFAULT_PRO_AVATAR,
     bannerPhotoUrl: DEFAULT_STUDIO_BANNER,
@@ -107,12 +107,8 @@ export function createEmptyState(keepSettings?: StudioSettings): StudioState {
   };
 }
 
-export function createSeedState(): StudioState {
-  const settings: StudioSettings = {
-    ...createDefaultSettings(),
-    professionalName: 'Juliana',
-    defaultAddress: 'Rua das Acácias, 420 — Sala 302, Jardins',
-  };
+export function createSeedState(keepSettings?: StudioSettings): StudioState {
+  const settings: StudioSettings = keepSettings ?? createDefaultSettings();
   const today = toDateKey(new Date());
 
   const clients: Client[] = [
