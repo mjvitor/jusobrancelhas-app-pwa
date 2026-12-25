@@ -274,8 +274,29 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidInviteCode(code) {
+      return code is string &&
+        code.size() >= 10 &&
+        code.size() <= 24 &&
+        code.matches('^[A-Z0-9]{10,24}$');
+    }
+
+    function isValidDemoInvite(data, inviteCode) {
+      return data.keys().hasAll(['code', 'label', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'label', 'active', 'expiresAt', 'createdAt', 'updatedAt']) &&
+        isValidInviteCode(data.code) &&
+        data.code == inviteCode &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 80 &&
+        data.active is bool &&
+        (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
-    // Public Non-Sensitive App Config: /appConfig/public (Admin-Managed Demo Mode)
+    // Public Non-Sensitive App Config: /appConfig/public (Legacy Global Flag)
     // -------------------------------------------------------------------------
     match /appConfig/{configId} {
       allow get: if configId == 'public';
@@ -293,6 +314,31 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['demoModeEnabled', 'updatedAt']);
 
       allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Individual Demo Mode Invites: /demoInvites/{inviteCode}
+    // -------------------------------------------------------------------------
+    match /demoInvites/{inviteCode} {
+      // Unauthenticated visitor may only fetch a single invite if they know the exact high-entropy code
+      allow get: if isValidInviteCode(inviteCode);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidInviteCode(inviteCode) &&
+        isValidDemoInvite(incoming(), inviteCode) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidInviteCode(inviteCode) &&
+        isValidDemoInvite(incoming(), inviteCode) &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'expiresAt', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidInviteCode(inviteCode);
     }
 
     // -------------------------------------------------------------------------

@@ -10,6 +10,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -1245,4 +1246,185 @@ export async function setDemoModeEnabled(enabled: boolean): Promise<void> {
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Individual Demo Mode Invites (/demoInvites/{inviteCode})
+// ---------------------------------------------------------------------------
+
+export const DEMO_INVITE_CODE_REGEX = /^[A-Z0-9]{10,24}$/;
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export interface DemoInviteEntry {
+  code: string;
+  label: string;
+  active: boolean;
+  expiresAtMs: number | null;
+  createdAtMs: number | null;
+}
+
+export interface DemoInviteLiveStatus {
+  valid: boolean;
+  fromServer: boolean;
+  reason?: 'checking' | 'offline' | 'not_found' | 'inactive' | 'expired';
+  label?: string;
+  expiresAtMs?: number | null;
+}
+
+export function normalizeInviteCode(raw: string | null | undefined): string {
+  return (raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+export function generateDemoInviteCode(length = 12): string {
+  const bytes = new Uint8Array(length);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let code = '';
+  for (let i = 0; i < length; i++) {
+    code += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return code;
+}
+
+function readTimestampMs(value: unknown): number | null {
+  if (!value) return null;
+  if (value instanceof Timestamp) return value.toMillis();
+  if (typeof (value as {toMillis?: () => number}).toMillis === 'function') {
+    return (value as {toMillis: () => number}).toMillis();
+  }
+  return null;
+}
+
+export async function createDemoInvite(
+  label: string,
+  durationHours: number | null
+): Promise<DemoInviteEntry> {
+  const cleanLabel = clampString((label || '').trim(), 80);
+  if (!cleanLabel) {
+    throw new Error('Informe um nome ou identificação para este convite de teste.');
+  }
+  const code = generateDemoInviteCode(12);
+  const expiresAtMs =
+    durationHours && durationHours > 0 ? Date.now() + durationHours * 3600_000 : null;
+  const path = `demoInvites/${code}`;
+  const ref = doc(db, 'demoInvites', code);
+
+  try {
+    await setDoc(ref, {
+      code,
+      label: cleanLabel,
+      active: true,
+      expiresAt: expiresAtMs ? Timestamp.fromMillis(expiresAtMs) : null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      code,
+      label: cleanLabel,
+      active: true,
+      expiresAtMs,
+      createdAtMs: Date.now(),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeDemoInvites(
+  onChange: (entries: DemoInviteEntry[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const path = 'demoInvites';
+  return onSnapshot(
+    query(collection(db, path), limit(200)),
+    (snap) => {
+      const list: DemoInviteEntry[] = snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            code: String(data.code || d.id),
+            label: String(data.label || 'Teste'),
+            active: data.active !== false,
+            expiresAtMs: readTimestampMs(data.expiresAt),
+            createdAtMs: readTimestampMs(data.createdAt),
+          };
+        })
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      onChange(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function revokeDemoInvite(code: string): Promise<void> {
+  const norm = normalizeInviteCode(code);
+  if (!DEMO_INVITE_CODE_REGEX.test(norm)) return;
+  const path = `demoInvites/${norm}`;
+  try {
+    await deleteDoc(doc(db, 'demoInvites', norm));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Real-time subscription for a single visitor invite code (`?teste=CODE`).
+ * Strictly requires `fromServer === true` (prevents offline / installed-PWA cache bypasses).
+ */
+export function subscribeSingleDemoInvite(
+  rawCode: string,
+  onStatus: (status: DemoInviteLiveStatus) => void
+): () => void {
+  const code = normalizeInviteCode(rawCode);
+  if (!DEMO_INVITE_CODE_REGEX.test(code)) {
+    onStatus({valid: false, fromServer: true, reason: 'not_found'});
+    return () => {};
+  }
+
+  return onSnapshot(
+    doc(db, 'demoInvites', code),
+    {includeMetadataChanges: true},
+    (snap) => {
+      const fromServer = !snap.metadata.fromCache;
+      if (!fromServer) {
+        onStatus({valid: false, fromServer: false, reason: 'offline'});
+        return;
+      }
+      if (!snap.exists()) {
+        onStatus({valid: false, fromServer: true, reason: 'not_found'});
+        return;
+      }
+      const data = snap.data();
+      const active = data?.active === true;
+      const expiresAtMs = readTimestampMs(data?.expiresAt);
+      const label = typeof data?.label === 'string' ? data.label : undefined;
+
+      if (!active) {
+        onStatus({valid: false, fromServer: true, reason: 'inactive', label, expiresAtMs});
+        return;
+      }
+      if (expiresAtMs !== null && expiresAtMs <= Date.now()) {
+        onStatus({valid: false, fromServer: true, reason: 'expired', label, expiresAtMs});
+        return;
+      }
+      onStatus({valid: true, fromServer: true, label, expiresAtMs});
+    },
+    () => {
+      onStatus({valid: false, fromServer: false, reason: 'offline'});
+    }
+  );
 }

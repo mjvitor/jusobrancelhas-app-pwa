@@ -7,11 +7,13 @@ import {
   Camera,
   ClipboardList,
   Clock,
+  Copy,
   Database,
   Download,
   Eye,
   FileSpreadsheet,
   Image as ImageIcon,
+  Link2,
   LogOut,
   MessageSquareText,
   Minus,
@@ -52,12 +54,16 @@ import {GoogleSignInButton} from './GoogleSignInButton';
 import {
   addAllowedAccount,
   ADMIN_EMAIL,
+  createDemoInvite,
   isAdminEmail,
   PRIMARY_STUDIO_EMAIL,
   removeAllowedAccount,
+  revokeDemoInvite,
   subscribeAllowedAccounts,
+  subscribeDemoInvites,
   type AllowedAccountEntry,
   type CloudSyncStatus,
+  type DemoInviteEntry,
 } from '../lib/cloudSync';
 
 interface SettingsViewProps {
@@ -76,9 +82,6 @@ interface SettingsViewProps {
   onConnectGoogle: () => Promise<boolean>;
   onSwitchGoogleAccount: () => Promise<boolean>;
   onDisconnectGoogle: () => Promise<void>;
-  demoModeEnabled: boolean;
-  isTogglingDemoMode: boolean;
-  onToggleDemoMode: (enabled: boolean) => Promise<void>;
 }
 
 const TEMPLATE_VARS = ['{nome}', '{servico}', '{data}', '{hora}', '{local}', '{valor_restante}'];
@@ -99,9 +102,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onConnectGoogle,
   onSwitchGoogleAccount,
   onDisconnectGoogle,
-  demoModeEnabled,
-  isTogglingDemoMode,
-  onToggleDemoMode,
 }) => {
   const {settings} = state;
 
@@ -144,7 +144,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSeed, setConfirmSeed] = useState(false);
 
-  // Admin-only Authorized Emails management
+  // Admin-only Authorized Emails & Individual Demo Invites management
   const userIsAdmin = isAdminEmail(googleUser?.email);
   const [allowedAccounts, setAllowedAccounts] = useState<AllowedAccountEntry[]>([]);
   const [newAllowedEmail, setNewAllowedEmail] = useState('');
@@ -152,17 +152,86 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isSavingAllowedEmail, setIsSavingAllowedEmail] = useState(false);
   const [confirmRemoveEmail, setConfirmRemoveEmail] = useState<string | null>(null);
 
+  const [demoInvites, setDemoInvites] = useState<DemoInviteEntry[]>([]);
+  const [newInviteLabel, setNewInviteLabel] = useState('');
+  const [newInviteHours, setNewInviteHours] = useState<number | null>(24);
+  const [isCreatingInvite, setIsCreatingInvite] = useState(false);
+  const [confirmRevokeInvite, setConfirmRevokeInvite] = useState<string | null>(null);
+
   useEffect(() => {
     if (!userIsAdmin) {
       setAllowedAccounts([]);
+      setDemoInvites([]);
       return;
     }
-    const unsubscribe = subscribeAllowedAccounts(
+    const unsubAllowed = subscribeAllowedAccounts(
       (entries) => setAllowedAccounts(entries),
       () => onNotify('Não foi possível carregar a lista de e-mails autorizados.')
     );
-    return unsubscribe;
+    const unsubInvites = subscribeDemoInvites(
+      (entries) => setDemoInvites(entries),
+      () => onNotify('Não foi possível carregar os links de teste.')
+    );
+    return () => {
+      unsubAllowed();
+      unsubInvites();
+    };
   }, [userIsAdmin, onNotify]);
+
+  const buildDemoInviteUrl = (code: string) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${origin}/?teste=${code}`;
+  };
+
+  const handleCopyInviteLink = async (code: string, label?: string) => {
+    const url = buildDemoInviteUrl(code);
+    try {
+      await navigator.clipboard.writeText(url);
+      onNotify(label ? `Link de teste para "${label}" copiado!` : 'Link de teste copiado!');
+    } catch {
+      onNotify(`Link: ${url}`);
+    }
+  };
+
+  const handleCreateDemoInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newInviteLabel.trim()) return;
+    setIsCreatingInvite(true);
+    try {
+      const created = await createDemoInvite(newInviteLabel, newInviteHours);
+      setNewInviteLabel('');
+      await handleCopyInviteLink(created.code, created.label);
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Não foi possível criar o link de teste agora.'
+      );
+    } finally {
+      setIsCreatingInvite(false);
+    }
+  };
+
+  const handleRevokeDemoInvite = async (code: string, label: string) => {
+    try {
+      await revokeDemoInvite(code);
+      setConfirmRevokeInvite(null);
+      onNotify(`Link de teste de "${label}" revogado imediatamente.`);
+    } catch {
+      onNotify('Não foi possível revogar este link agora.');
+    }
+  };
+
+  const formatInviteExpiry = (expiresAtMs: number | null): {text: string; expired: boolean} => {
+    if (expiresAtMs === null) {
+      return {text: 'Ativo · sem prazo', expired: false};
+    }
+    if (expiresAtMs <= Date.now()) {
+      return {text: 'Expirado', expired: true};
+    }
+    const d = new Date(expiresAtMs);
+    const dateStr = d.toLocaleDateString('pt-BR', {day: '2-digit', month: '2-digit'});
+    const timeStr = d.toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
+    return {text: `Ativo até ${dateStr} às ${timeStr}`, expired: false};
+  };
 
   const handleAddAllowedEmail = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2257,45 +2326,139 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
+                {/* Individual Demo Invite Links Manager */}
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 space-y-3">
+                  <div className="space-y-0.5">
                     <div className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                      <Eye className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                      <span>Modo Teste (Acesso sem conta)</span>
+                      <Link2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span>Links Individuais de Modo Teste</span>
                     </div>
                     <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                      {demoModeEnabled
-                        ? 'Ativo: visitantes podem abrir um ambiente de demonstração isolado com dados fictícios. Ao desligar, quem estiver testando é desconectado na hora.'
-                        : 'Desativado: ninguém sem conta autorizada consegue abrir o aplicativo (nem offline ou instalado).'}
+                      Gere um link exclusivo por pessoa com validade. O endereço normal continua
+                      fechado só para login; ao revogar um link, só aquela pessoa é desconectada na
+                      hora.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={demoModeEnabled}
-                    disabled={isTogglingDemoMode}
-                    onClick={() => {
-                      void onToggleDemoMode(!demoModeEnabled);
-                    }}
-                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer disabled:opacity-60 ${
-                      demoModeEnabled
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]'
-                    }`}
-                  >
-                    <span
-                      className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
-                        demoModeEnabled
-                          ? 'bg-[var(--accent)] justify-end'
-                          : 'bg-[var(--border-hairline)] justify-start'
-                      }`}
-                    >
-                      <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
-                    </span>
-                    <span>
-                      {isTogglingDemoMode ? 'Salvando...' : demoModeEnabled ? 'Ativo' : 'Desativado'}
-                    </span>
-                  </button>
+
+                  <form onSubmit={handleCreateDemoInvite} className="space-y-2.5">
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      placeholder="Para quem é o teste? (ex: Maria, Ana)"
+                      value={newInviteLabel}
+                      onChange={(e) => setNewInviteLabel(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            {label: '2h', hours: 2},
+                            {label: '24h', hours: 24},
+                            {label: '3 dias', hours: 72},
+                            {label: 'Sem prazo', hours: null},
+                          ] as const
+                        ).map((opt) => {
+                          const selected = newInviteHours === opt.hours;
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => setNewInviteHours(opt.hours)}
+                              className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] font-semibold'
+                                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isCreatingInvite}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>{isCreatingInvite ? 'Gerando...' : 'Gerar e Copiar Link'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {demoInvites.length > 0 && (
+                    <div className="divide-y divide-[var(--border-hairline)] border-t border-[var(--border-hairline)] pt-1">
+                      {demoInvites.map((inv) => {
+                        const status = formatInviteExpiry(inv.expiresAtMs);
+                        return (
+                          <div
+                            key={inv.code}
+                            className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                {inv.label}
+                              </div>
+                              <div
+                                className={`text-[11px] ${
+                                  status.expired ? 'text-[var(--danger)]' : 'text-[var(--success)]'
+                                }`}
+                              >
+                                {status.text}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {!status.expired && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleCopyInviteLink(inv.code, inv.label);
+                                  }}
+                                  className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5 text-[var(--accent)]" />
+                                  <span>Copiar link</span>
+                                </button>
+                              )}
+
+                              {confirmRevokeInvite === inv.code ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleRevokeDemoInvite(inv.code, inv.label);
+                                    }}
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--danger)] text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    Confirmar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmRevokeInvite(null)}
+                                    className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevokeInvite(inv.code)}
+                                  className="min-h-[34px] px-2.5 rounded-lg border border-[var(--danger)]/30 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger)]/10 inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Revogar</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <form

@@ -537,12 +537,62 @@
         "demoModeEnabled",
         "updatedAt"
       ]
+    },
+    "DemoInvite": {
+      "title": "DemoInvite",
+      "description": "Individual admin-created invite link allowing a single visitor to access the isolated Demo Mode until expiration or revocation.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]{10,24}$",
+          "description": "High-entropy uppercase alphanumeric invite code matching document ID."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Short admin label identifying who the test link was created for."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this invite is currently active."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional expiration timestamp (null means active until manually revoked)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invite was last updated."
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/appConfig/{configId}": {
       "schema": { "$ref": "#/entities/PublicAppConfig" },
       "description": "Single public config document (/appConfig/public) readable by all clients and writable only by the administrator."
+    },
+    "/demoInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/DemoInvite" },
+      "description": "Admin-managed individual Demo Mode invite tokens with expiration and instant real-time revocation."
     },
     "/allowedAccounts/{emailId}": {
       "schema": { "$ref": "#/entities/AllowedAccount" },

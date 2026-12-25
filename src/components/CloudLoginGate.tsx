@@ -1,5 +1,14 @@
 import React from 'react';
-import {CalendarCheck2, Cloud, Eye, Lock, LogOut, ShieldCheck, Smartphone} from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarCheck2,
+  Cloud,
+  Eye,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  Smartphone,
+} from 'lucide-react';
 import {GoogleSignInButton} from './GoogleSignInButton';
 
 interface CloudLoginGateProps {
@@ -7,7 +16,9 @@ interface CloudLoginGateProps {
   isLoading: boolean;
   unauthorizedEmail?: string | null;
   demoModeEnabled?: boolean;
+  demoInviteMessage?: string | null;
   noticeMessage?: string | null;
+  authErrorMessage?: string | null;
   onSignInGoogle: () => Promise<boolean>;
   onSignOut?: () => Promise<void>;
   onEnterDemoMode?: () => void;
@@ -18,7 +29,9 @@ export const CloudLoginGate: React.FC<CloudLoginGateProps> = ({
   isLoading,
   unauthorizedEmail,
   demoModeEnabled = false,
+  demoInviteMessage,
   noticeMessage,
+  authErrorMessage,
   onSignInGoogle,
   onSignOut,
   onEnterDemoMode,
@@ -44,6 +57,16 @@ export const CloudLoginGate: React.FC<CloudLoginGateProps> = ({
             Somente contas Google previamente autorizadas pelo administrador podem abrir este
             aplicativo. Entre com uma conta autorizada ou solicite a liberação do seu e-mail.
           </div>
+
+          {authErrorMessage && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3.5 py-2.5 text-xs text-[var(--danger)] flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="leading-relaxed">{authErrorMessage}</span>
+            </div>
+          )}
 
           <div className="space-y-2.5">
             <GoogleSignInButton
@@ -88,7 +111,26 @@ export const CloudLoginGate: React.FC<CloudLoginGateProps> = ({
           </p>
         </div>
 
-        {noticeMessage && (
+        {authErrorMessage && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger)]/10 px-3.5 py-2.5 text-xs text-[var(--danger)] flex items-start gap-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{authErrorMessage}</span>
+          </div>
+        )}
+
+        {demoInviteMessage && !authErrorMessage && (
+          <div
+            role="status"
+            className="rounded-xl border border-[var(--danger)]/30 bg-[var(--danger)]/10 px-3.5 py-2.5 text-xs font-medium text-[var(--danger)] text-center"
+          >
+            {demoInviteMessage}
+          </div>
+        )}
+
+        {noticeMessage && !authErrorMessage && !demoInviteMessage && (
           <div
             role="status"
             className="rounded-xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] text-center"
@@ -113,6 +155,18 @@ export const CloudLoginGate: React.FC<CloudLoginGateProps> = ({
         </div>
 
         <div className="space-y-2.5">
+          {demoModeEnabled && onEnterDemoMode && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={onEnterDemoMode}
+              className="w-full min-h-[46px] rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Eye className="w-4 h-4" />
+              <span>Entrar no Modo Teste (convite ativo)</span>
+            </button>
+          )}
+
           <GoogleSignInButton
             loading={isLoading}
             label="Entrar com Google"
@@ -120,18 +174,6 @@ export const CloudLoginGate: React.FC<CloudLoginGateProps> = ({
               void onSignInGoogle();
             }}
           />
-
-          {demoModeEnabled && onEnterDemoMode && (
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={onEnterDemoMode}
-              className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Eye className="w-4 h-4 text-[var(--accent)]" />
-              <span>Entrar no Modo Teste (sem conta)</span>
-            </button>
-          )}
         </div>
       </div>
     </div>

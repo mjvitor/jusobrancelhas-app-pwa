@@ -42,6 +42,7 @@ import {
   deleteClientFromCloud,
   deleteExpenseFromCloud,
   deleteGalleryPhotoFromCloud,
+  normalizeInviteCode,
   patchAppointmentCalendarLinkInCloud,
   replaceAllStudioDataInCloud,
   saveAppointmentToCloud,
@@ -49,11 +50,10 @@ import {
   saveExpenseToCloud,
   saveGalleryPhotoToCloud,
   saveSettingsToCloud,
-  setDemoModeEnabled,
   subscribeCloudStudio,
-  subscribePublicAppConfig,
+  subscribeSingleDemoInvite,
   type CloudSyncStatus,
-  type PublicAppConfigState,
+  type DemoInviteLiveStatus,
 } from './lib/cloudSync';
 import {AgendaView} from './components/AgendaView';
 import {ClientsView} from './components/ClientsView';
@@ -84,21 +84,28 @@ export default function App() {
   const googleUserRef = useRef<GoogleCalendarUser | null>(null);
   const [hasCalendarToken, setHasCalendarToken] = useState(false);
   const [isGoogleAuthLoading, setIsGoogleAuthLoading] = useState(false);
+  const [authErrorMessage, setAuthErrorMessage] = useState<string | null>(null);
   const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('offline');
   const [accessState, setAccessState] = useState<'idle' | 'checking' | 'authorized' | 'denied'>(
     'idle'
   );
-  const [publicConfig, setPublicConfig] = useState<PublicAppConfigState>({
-    demoModeEnabled: false,
-    fromServer: false,
+  const [inviteCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    return normalizeInviteCode(params.get('teste'));
   });
+  const [inviteStatus, setInviteStatus] = useState<DemoInviteLiveStatus>({
+    valid: false,
+    fromServer: false,
+    reason: 'checking',
+  });
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
   const [isInDemoMode, setIsInDemoMode] = useState(false);
   const [showDemoSeedPrompt, setShowDemoSeedPrompt] = useState(false);
   const wasInDemoModeRef = useRef(false);
-  const [isTogglingDemoMode, setIsTogglingDemoMode] = useState(false);
   const activeCloudUidRef = useRef<string | null>(null);
   const previousCloudUidRef = useRef<string | null>(null);
   const settingsDebounceRef = useRef<number | null>(null);
@@ -106,8 +113,32 @@ export default function App() {
   const [isBulkSyncing, setIsBulkSyncing] = useState(false);
   const inFlightSyncIdsRef = useRef<Set<string>>(new Set());
 
+  const isInviteExpiredNow =
+    inviteStatus.expiresAtMs !== null &&
+    inviteStatus.expiresAtMs !== undefined &&
+    inviteStatus.expiresAtMs <= nowMs;
+
   const effectiveDemoModeAllowed =
-    publicConfig.demoModeEnabled && publicConfig.fromServer && isOnline;
+    Boolean(inviteCode) &&
+    inviteStatus.valid &&
+    inviteStatus.fromServer &&
+    isOnline &&
+    !isInviteExpiredNow;
+
+  const demoInviteErrorMessage = useMemo(() => {
+    if (!inviteCode) return null;
+    if (!isOnline) {
+      return 'O link de teste precisa de conexão com a internet para ser validado.';
+    }
+    if (inviteStatus.reason === 'checking') return null;
+    if (isInviteExpiredNow || inviteStatus.reason === 'expired') {
+      return 'Este link de teste expirou. Solicite um novo convite ao administrador.';
+    }
+    if (inviteStatus.reason === 'not_found' || inviteStatus.reason === 'inactive') {
+      return 'Este link de teste foi encerrado ou não é mais válido.';
+    }
+    return null;
+  }, [inviteCode, isOnline, inviteStatus.reason, isInviteExpiredNow]);
 
   // Modals state
   const [appointmentModalOpen, setAppointmentModalOpen] = useState(false);
@@ -175,11 +206,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = subscribePublicAppConfig((cfg) => {
-      setPublicConfig(cfg);
+    if (!inviteCode) return;
+    const unsubscribe = subscribeSingleDemoInvite(inviteCode, (status) => {
+      setInviteStatus(status);
+      setNowMs(Date.now());
     });
     return unsubscribe;
-  }, []);
+  }, [inviteCode]);
+
+  // Periodic clock tick while an expiring invite is loaded so expired demos lock automatically
+  useEffect(() => {
+    if (!inviteCode || !inviteStatus.expiresAtMs) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [inviteCode, inviteStatus.expiresAtMs]);
 
   const exitDemoMode = useCallback(
     (reasonMessage?: string) => {
@@ -206,21 +248,33 @@ export default function App() {
     [notify]
   );
 
-  // Real-time enforcement: immediately kick out Demo Mode if disabled by admin or device goes offline
+  // Real-time enforcement: immediately kick out Demo Mode if invite is revoked, expires, or device goes offline
   useEffect(() => {
     if (!isInDemoMode) return;
     if (!isOnline) {
       exitDemoMode('Modo teste bloqueado sem internet. Conecte-se para continuar.');
       return;
     }
-    if (!publicConfig.demoModeEnabled || !publicConfig.fromServer) {
-      exitDemoMode('Modo teste desativado pelo administrador.');
+    if (isInviteExpiredNow || inviteStatus.reason === 'expired') {
+      exitDemoMode('O tempo deste link de teste expirou.');
+      return;
     }
-  }, [isInDemoMode, isOnline, publicConfig.demoModeEnabled, publicConfig.fromServer, exitDemoMode]);
+    if (!inviteStatus.valid || !inviteStatus.fromServer) {
+      exitDemoMode('Este link de teste foi encerrado pelo administrador.');
+    }
+  }, [
+    isInDemoMode,
+    isOnline,
+    isInviteExpiredNow,
+    inviteStatus.valid,
+    inviteStatus.fromServer,
+    inviteStatus.reason,
+    exitDemoMode,
+  ]);
 
   const handleEnterDemoMode = useCallback(() => {
     if (!effectiveDemoModeAllowed) {
-      notify('O modo teste não está liberado no momento.');
+      notify('Este link de teste não está ativo no momento.');
       return;
     }
     wasInDemoModeRef.current = true;
@@ -229,25 +283,6 @@ export default function App() {
     setActiveTab('agenda');
     setShowDemoSeedPrompt(true);
   }, [effectiveDemoModeAllowed, notify]);
-
-  const handleToggleDemoMode = useCallback(
-    async (nextEnabled: boolean) => {
-      setIsTogglingDemoMode(true);
-      try {
-        await setDemoModeEnabled(nextEnabled);
-        notify(
-          nextEnabled
-            ? 'Modo teste ativado! Visitantes já podem testar com dados fictícios.'
-            : 'Modo teste desativado! Acesso sem conta bloqueado imediatamente.'
-        );
-      } catch {
-        notify('Não foi possível alterar o modo teste agora.');
-      } finally {
-        setIsTogglingDemoMode(false);
-      }
-    },
-    [notify]
-  );
 
   useEffect(() => {
     const unsubscribe = subscribeGoogleAuthState((user, hasToken) => {
@@ -559,6 +594,36 @@ export default function App() {
   };
 
   // Handlers: Unified Google Account (Cloud Sync + Google Calendar OAuth)
+  const mapGoogleAuthError = useCallback((err: unknown): string | null => {
+    const code = String((err as {code?: string})?.code || '').toLowerCase();
+    const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
+
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return null;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'O navegador bloqueou a janela de login. Permita pop-ups para este site e tente novamente.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Sem conexão com a internet no momento. Verifique sua rede e tente novamente.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return 'Este endereço ainda não está autorizado para login Google. Avise o administrador.';
+    }
+    if (
+      code === 'auth/user-disabled' ||
+      code === 'auth/operation-not-allowed' ||
+      rawMsg.includes('access_denied') ||
+      rawMsg.includes('403')
+    ) {
+      return 'Esta conta Google não tem permissão de acesso no momento. Entre com uma conta autorizada ou solicite liberação ao administrador.';
+    }
+    if (err instanceof CalendarAuthError) {
+      return err.message;
+    }
+    return 'Não foi possível concluir o login com o Google. Tente novamente ou use outra conta autorizada.';
+  }, []);
+
   const handleConnectGoogle = useCallback(
     async (options?: {
       switchAccount?: boolean;
@@ -566,6 +631,7 @@ export default function App() {
       requireCalendarToken?: boolean;
     }): Promise<boolean> => {
       setIsGoogleAuthLoading(true);
+      setAuthErrorMessage(null);
       try {
         const knownEmail = googleUserRef.current?.email;
         const forceAccountPicker = Boolean(options?.switchAccount) || !knownEmail;
@@ -577,30 +643,23 @@ export default function App() {
         googleUserRef.current = user;
         setGoogleUser(user);
         setHasCalendarToken(hasToken);
-        if (!options?.silentToast) {
-          notify(`Conta Google conectada (${user.email}). Sincronização entre aparelhos ativa!`);
+        if (!options?.silentToast && options?.requireCalendarToken && hasToken) {
+          notify(`Google Agenda conectada (${user.email}).`);
         }
         return true;
       } catch (err) {
-        const code = (err as {code?: string})?.code || '';
-        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        const friendly = mapGoogleAuthError(err);
+        if (!friendly) {
           return false;
         }
-        if (code === 'auth/popup-blocked') {
-          notify('Permita a janela pop-up do navegador para entrar com sua conta Google.');
-          return false;
-        }
-        notify(
-          err instanceof Error
-            ? err.message
-            : 'Não foi possível entrar com sua conta Google. Tente novamente.'
-        );
+        setAuthErrorMessage(friendly);
+        notify(friendly);
         return false;
       } finally {
         setIsGoogleAuthLoading(false);
       }
     },
-    [notify]
+    [mapGoogleAuthError, notify]
   );
 
   const handleSwitchGoogleAccount = useCallback((): Promise<boolean> => {
@@ -1152,6 +1211,7 @@ export default function App() {
         studioName="SEU STUDIO"
         isLoading={isGoogleAuthLoading}
         unauthorizedEmail={googleUser.email}
+        authErrorMessage={authErrorMessage}
         onSignInGoogle={() => handleSwitchGoogleAccount()}
         onSignOut={handleDisconnectGoogle}
       />
@@ -1164,7 +1224,9 @@ export default function App() {
         studioName="SEU STUDIO"
         isLoading={isGoogleAuthLoading}
         demoModeEnabled={effectiveDemoModeAllowed}
+        demoInviteMessage={demoInviteErrorMessage}
         noticeMessage={toast}
+        authErrorMessage={authErrorMessage}
         onSignInGoogle={() => handleConnectGoogle()}
         onEnterDemoMode={handleEnterDemoMode}
       />
@@ -1380,9 +1442,6 @@ export default function App() {
             onConnectGoogle={handleConnectGoogle}
             onSwitchGoogleAccount={handleSwitchGoogleAccount}
             onDisconnectGoogle={handleDisconnectGoogle}
-            demoModeEnabled={publicConfig.demoModeEnabled}
-            isTogglingDemoMode={isTogglingDemoMode}
-            onToggleDemoMode={handleToggleDemoMode}
           />
         )}
       </main>

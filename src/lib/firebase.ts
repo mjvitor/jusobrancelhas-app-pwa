@@ -3,8 +3,30 @@ import {getAuth} from 'firebase/auth';
 import {doc, getDocFromServer, getFirestore} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+function resolveAuthDomain(): string {
+  const useCustom = import.meta.env.VITE_USE_CUSTOM_AUTH_DOMAIN === 'true';
+  if (useCustom && typeof window !== 'undefined') {
+    const host = window.location.host;
+    const hostname = window.location.hostname.toLowerCase();
+    const isHttps = window.location.protocol === 'https:';
+    const isLocalOrPreview =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.run.app');
+    if (isHttps && host && !isLocalOrPreview) {
+      return host;
+    }
+  }
+  return firebaseConfig.authDomain;
+}
+
+const runtimeFirebaseConfig = {
+  ...firebaseConfig,
+  authDomain: resolveAuthDomain(),
+};
+
 export const firebaseApp =
-  getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  getApps().length > 0 ? getApp() : initializeApp(runtimeFirebaseConfig);
 
 export const db = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(firebaseApp);

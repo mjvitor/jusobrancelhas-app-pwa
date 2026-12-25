@@ -54,10 +54,12 @@ export function subscribeGoogleAuthState(
 }
 
 /**
- * Connects to Google (unified Firebase Auth for Cloud Sync + Google Calendar scope).
- * - Uses `login_hint` when reconnecting an already-known account so Google skips the account picker.
- * - Uses `prompt: 'select_account'` on first sign-in or when explicitly switching accounts.
- * - If `requireCalendarToken` is false (default for studio sign-in), succeeds for Cloud Sync even if Calendar scope was skipped.
+ * Connects to Google via Firebase Auth.
+ * - Initial studio sign-in requests ONLY basic Google identity (email/profile) so Google does not
+ *   intercept unverified/sensitive scopes with a raw 403 block page before our app can show its
+ *   modern Access Restricted screen.
+ * - Sensitive Google Calendar scope (`calendar.events`) is requested on demand when `requireCalendarToken`
+ *   is true (after the account is already authorized inside the studio).
  */
 export async function signInWithGoogleCalendar(options?: {
   forceAccountPicker?: boolean;
@@ -68,8 +70,10 @@ export async function signInWithGoogleCalendar(options?: {
   hasToken: boolean;
 }> {
   const provider = new GoogleAuthProvider();
-  for (const scope of CALENDAR_SCOPES) {
-    provider.addScope(scope);
+  if (options?.requireCalendarToken) {
+    for (const scope of CALENDAR_SCOPES) {
+      provider.addScope(scope);
+    }
   }
 
   const shouldPickAccount = Boolean(options?.forceAccountPicker) || !options?.loginHint;
