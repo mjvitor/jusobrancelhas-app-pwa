@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'JU SOBRANCELHAS',
-          short_name: 'JU SOBRANC.',
-          description: 'Gestão completa de clientes, agendamentos, sinais, WhatsApp e financeiro para design de sobrancelhas.',
+          name: 'SEU STUDIO',
+          short_name: 'SEU STUDIO',
+          description: 'Gestão completa de clientes, agendamentos, sinais, WhatsApp e financeiro para estúdio de beleza.',
           theme_color: '#9E5A5E',
           background_color: '#FCF9F8',
           display: 'standalone',

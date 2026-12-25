@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <rect width="512" height="512" rx="112" fill="#9E5A5E"/>
-  <rect x="44" y="44" width="424" height="424" rx="84" fill="none" stroke="#F8EDE9" stroke-opacity="0.35" stroke-width="6"/>
-  <path d="M138 198 C198 152, 294 148, 376 188 C326 176, 224 182, 148 214 Z" fill="#FCF9F8"/>
-  <text x="256" y="330" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="168" font-weight="600" letter-spacing="6" fill="#FCF9F8">JU</text>
+  <!-- Elegant eyebrow arch -->
+  <path d="M126 220 C190 162, 290 156, 386 226 C332 198, 240 198, 150 236 C134 242, 118 230, 126 220 Z" fill="#FCF9F8"/>
+  <!-- Sleek precision beauty tweezers -->
+  <path d="M138 358 C126 368, 134 386, 150 378 L314 238 L334 202 C338 194, 330 190, 324 196 L296 226 Z" fill="#FCF9F8"/>
+  <path d="M156 332 L302 204 C308 198, 300 190, 292 196 L150 322 C144 328, 150 336, 156 332 Z" fill="#FCF9F8" opacity="0.92"/>
+  <!-- Four-point beauty sparkle -->
+  <path d="M324 140 L329 156 L345 161 L329 166 L324 182 L319 166 L303 161 L319 156 Z" fill="#FCF9F8"/>
 </svg>
