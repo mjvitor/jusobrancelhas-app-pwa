@@ -25,7 +25,7 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-function normalizeClient(raw: Client): Client {
+export function normalizeClient(raw: Client): Client {
   return {
     ...raw,
     anamnesis: raw.anamnesis || {},
@@ -35,75 +35,40 @@ function normalizeClient(raw: Client): Client {
   };
 }
 
-function normalizeState(raw: unknown): StudioState | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const candidate = raw as Partial<StudioState>;
-  if (!Array.isArray(candidate.clients) || !Array.isArray(candidate.appointments)) {
-    return null;
-  }
+export function normalizeStudioSettings(
+  rawSettings?: Partial<StudioState['settings']>
+): StudioState['settings'] {
   const defaults = createDefaultSettings();
   return {
-    version: '1.1.0',
-    clients: candidate.clients.map(normalizeClient),
-    appointments: candidate.appointments,
-    expenses: Array.isArray(candidate.expenses) ? candidate.expenses : [],
-    settings: {
-      ...defaults,
-      ...(candidate.settings || {}),
-      services:
-        candidate.settings?.services && candidate.settings.services.length > 0
-          ? candidate.settings.services
-          : defaults.services,
-      packagesEnabled:
-        typeof candidate.settings?.packagesEnabled === 'boolean'
-          ? candidate.settings.packagesEnabled
-          : defaults.packagesEnabled,
-      packageTemplates: Array.isArray(candidate.settings?.packageTemplates)
-        ? candidate.settings.packageTemplates
-        : defaults.packageTemplates,
-      scheduleEnabled:
-        typeof candidate.settings?.scheduleEnabled === 'boolean'
-          ? candidate.settings.scheduleEnabled
-          : defaults.scheduleEnabled,
-      workingDays: Array.isArray(candidate.settings?.workingDays)
-        ? Array.from(
-            new Set(
-              candidate.settings.workingDays.filter(
-                (d): d is number => typeof d === 'number' && d >= 0 && d <= 6
-              )
+    ...defaults,
+    ...(rawSettings || {}),
+    services:
+      rawSettings?.services && rawSettings.services.length > 0
+        ? rawSettings.services
+        : defaults.services,
+    packagesEnabled:
+      typeof rawSettings?.packagesEnabled === 'boolean'
+        ? rawSettings.packagesEnabled
+        : defaults.packagesEnabled,
+    packageTemplates: Array.isArray(rawSettings?.packageTemplates)
+      ? rawSettings.packageTemplates
+      : defaults.packageTemplates,
+    scheduleEnabled:
+      typeof rawSettings?.scheduleEnabled === 'boolean'
+        ? rawSettings.scheduleEnabled
+        : defaults.scheduleEnabled,
+    workingDays: Array.isArray(rawSettings?.workingDays)
+      ? Array.from(
+          new Set(
+            rawSettings.workingDays.filter(
+              (d): d is number => typeof d === 'number' && d >= 0 && d <= 6
             )
-          ).sort((a, b) => a - b)
-        : defaults.workingDays,
-      workingHours:
-        Array.isArray(candidate.settings?.workingHours) &&
-        candidate.settings.workingHours.length > 0
-          ? candidate.settings.workingHours
-              .filter(
-                (r): r is {id: string; start: string; end: string} =>
-                  Boolean(r) &&
-                  typeof r.start === 'string' &&
-                  typeof r.end === 'string' &&
-                  /^\d{2}:\d{2}$/.test(r.start) &&
-                  /^\d{2}:\d{2}$/.test(r.end) &&
-                  r.start < r.end
-              )
-              .map((r, idx) => ({
-                id: r.id || `shift_${idx}`,
-                start: r.start,
-                end: r.end,
-              }))
-              .sort((a, b) => a.start.localeCompare(b.start))
-          : defaults.workingHours,
-      workingHoursByDay: (() => {
-        const rawByDay = candidate.settings?.workingHoursByDay;
-        if (!rawByDay || typeof rawByDay !== 'object') return {};
-        const cleaned: Record<number, {id: string; start: string; end: string}[]> = {};
-        for (const [k, list] of Object.entries(rawByDay)) {
-          const dayNum = Number(k);
-          if (!Number.isInteger(dayNum) || dayNum < 0 || dayNum > 6 || !Array.isArray(list)) {
-            continue;
-          }
-          const valid = list
+          )
+        ).sort((a, b) => a - b)
+      : defaults.workingDays,
+    workingHours:
+      Array.isArray(rawSettings?.workingHours) && rawSettings.workingHours.length > 0
+        ? rawSettings.workingHours
             .filter(
               (r): r is {id: string; start: string; end: string} =>
                 Boolean(r) &&
@@ -114,46 +79,83 @@ function normalizeState(raw: unknown): StudioState | null {
                 r.start < r.end
             )
             .map((r, idx) => ({
-              id: r.id || `shift_d${dayNum}_${idx}`,
+              id: r.id || `shift_${idx}`,
               start: r.start,
               end: r.end,
             }))
-            .sort((a, b) => a.start.localeCompare(b.start));
-          if (valid.length > 0) {
-            cleaned[dayNum] = valid;
-          }
+            .sort((a, b) => a.start.localeCompare(b.start))
+        : defaults.workingHours,
+    workingHoursByDay: (() => {
+      const rawByDay = rawSettings?.workingHoursByDay;
+      if (!rawByDay || typeof rawByDay !== 'object') return {};
+      const cleaned: Record<number, {id: string; start: string; end: string}[]> = {};
+      for (const [k, list] of Object.entries(rawByDay)) {
+        const dayNum = Number(k);
+        if (!Number.isInteger(dayNum) || dayNum < 0 || dayNum > 6 || !Array.isArray(list)) {
+          continue;
         }
-        return cleaned;
-      })(),
-      bufferMinutes:
-        typeof candidate.settings?.bufferMinutes === 'number' &&
-        candidate.settings.bufferMinutes >= 0 &&
-        candidate.settings.bufferMinutes <= 60
-          ? Math.round(candidate.settings.bufferMinutes)
-          : defaults.bufferMinutes,
-      paymentMethods:
-        candidate.settings?.paymentMethods && candidate.settings.paymentMethods.length > 0
-          ? candidate.settings.paymentMethods
-          : defaults.paymentMethods,
-      expenseCategories:
-        candidate.settings?.expenseCategories && candidate.settings.expenseCategories.length > 0
-          ? candidate.settings.expenseCategories
-          : defaults.expenseCategories,
-      loyaltyEnabled:
-        typeof candidate.settings?.loyaltyEnabled === 'boolean'
-          ? candidate.settings.loyaltyEnabled
-          : defaults.loyaltyEnabled,
-      loyaltyGoal:
-        typeof candidate.settings?.loyaltyGoal === 'number' && candidate.settings.loyaltyGoal >= 1
-          ? candidate.settings.loyaltyGoal
-          : defaults.loyaltyGoal,
-      loyaltyRewardLabel:
-        candidate.settings?.loyaltyRewardLabel || defaults.loyaltyRewardLabel,
-      anamnesisQuestions:
-        candidate.settings?.anamnesisQuestions ?? defaults.anamnesisQuestions,
-      whatsappTemplates:
-        candidate.settings?.whatsappTemplates ?? defaults.whatsappTemplates,
-    },
+        const valid = list
+          .filter(
+            (r): r is {id: string; start: string; end: string} =>
+              Boolean(r) &&
+              typeof r.start === 'string' &&
+              typeof r.end === 'string' &&
+              /^\d{2}:\d{2}$/.test(r.start) &&
+              /^\d{2}:\d{2}$/.test(r.end) &&
+              r.start < r.end
+          )
+          .map((r, idx) => ({
+            id: r.id || `shift_d${dayNum}_${idx}`,
+            start: r.start,
+            end: r.end,
+          }))
+          .sort((a, b) => a.start.localeCompare(b.start));
+        if (valid.length > 0) {
+          cleaned[dayNum] = valid;
+        }
+      }
+      return cleaned;
+    })(),
+    bufferMinutes:
+      typeof rawSettings?.bufferMinutes === 'number' &&
+      rawSettings.bufferMinutes >= 0 &&
+      rawSettings.bufferMinutes <= 60
+        ? Math.round(rawSettings.bufferMinutes)
+        : defaults.bufferMinutes,
+    paymentMethods:
+      rawSettings?.paymentMethods && rawSettings.paymentMethods.length > 0
+        ? rawSettings.paymentMethods
+        : defaults.paymentMethods,
+    expenseCategories:
+      rawSettings?.expenseCategories && rawSettings.expenseCategories.length > 0
+        ? rawSettings.expenseCategories
+        : defaults.expenseCategories,
+    loyaltyEnabled:
+      typeof rawSettings?.loyaltyEnabled === 'boolean'
+        ? rawSettings.loyaltyEnabled
+        : defaults.loyaltyEnabled,
+    loyaltyGoal:
+      typeof rawSettings?.loyaltyGoal === 'number' && rawSettings.loyaltyGoal >= 1
+        ? rawSettings.loyaltyGoal
+        : defaults.loyaltyGoal,
+    loyaltyRewardLabel: rawSettings?.loyaltyRewardLabel || defaults.loyaltyRewardLabel,
+    anamnesisQuestions: rawSettings?.anamnesisQuestions ?? defaults.anamnesisQuestions,
+    whatsappTemplates: rawSettings?.whatsappTemplates ?? defaults.whatsappTemplates,
+  };
+}
+
+function normalizeState(raw: unknown): StudioState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<StudioState>;
+  if (!Array.isArray(candidate.clients) || !Array.isArray(candidate.appointments)) {
+    return null;
+  }
+  return {
+    version: '1.1.0',
+    clients: candidate.clients.map(normalizeClient),
+    appointments: candidate.appointments,
+    expenses: Array.isArray(candidate.expenses) ? candidate.expenses : [],
+    settings: normalizeStudioSettings(candidate.settings),
   };
 }
 

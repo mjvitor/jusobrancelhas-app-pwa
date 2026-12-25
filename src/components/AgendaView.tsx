@@ -26,6 +26,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {Appointment, Client, GoogleCalendarUser, StudioSettings} from '../types';
+import type {CloudSyncStatus} from '../lib/cloudSync';
 import {
   addDays,
   buildGoogleCalendarUrl,
@@ -50,6 +51,7 @@ interface AgendaViewProps {
   settings: StudioSettings;
   googleUser: GoogleCalendarUser | null;
   hasCalendarToken: boolean;
+  cloudStatus: CloudSyncStatus;
   isGoogleAuthLoading: boolean;
   syncingAppointmentIds: string[];
   isBulkSyncing: boolean;
@@ -79,6 +81,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
   settings,
   googleUser,
   hasCalendarToken,
+  cloudStatus,
   isGoogleAuthLoading,
   syncingAppointmentIds,
   isBulkSyncing,
@@ -318,7 +321,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
         </div>
       </section>
 
-      {/* Google Agenda Automatic Sync Bar */}
+      {/* Unified Cloud Sync + Google Agenda Bar */}
       <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
         <div className="flex items-start gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
@@ -327,15 +330,17 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
               {googleUser
-                ? `Google Agenda vinculada · ${googleUser.email}`
-                : 'Sincronização Automática com Google Agenda'}
+                ? `Conta Google sincronizada · ${googleUser.email}`
+                : 'Sincronizar Aparelhos e Google Agenda'}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
               {googleUser
                 ? pendingSyncAppointments.length > 0
-                  ? `${pendingSyncAppointments.length} agendamento${pendingSyncAppointments.length === 1 ? '' : 's'} pendente${pendingSyncAppointments.length === 1 ? '' : 's'} de envio. Toque em Reenviar pendentes para enviar sem duplicar.`
-                  : 'Tudo sincronizado · Novos agendamentos, reagendamentos e cancelamentos vão direto para sua Google Agenda.'
-                : 'Cada profissional conecta a própria conta Google para criar, atualizar e cancelar horários automaticamente.'}
+                  ? `${cloudStatus === 'connecting' || cloudStatus === 'syncing' ? 'Sincronizando aparelhos...' : 'Dados sincronizados na nuvem'} · ${pendingSyncAppointments.length} pendente${pendingSyncAppointments.length === 1 ? '' : 's'} na Google Agenda.`
+                  : cloudStatus === 'connecting' || cloudStatus === 'syncing'
+                    ? 'Sincronizando dados entre seus aparelhos...'
+                    : 'Dados sincronizados em tempo real entre aparelhos e vinculados à sua Google Agenda.'
+                : 'Entre com sua conta Google para usar em dois ou mais aparelhos com todos os dados sincronizados e enviar horários para a Google Agenda.'}
             </p>
           </div>
         </div>
@@ -345,7 +350,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
             <GoogleSignInButton
               compact
               loading={isGoogleAuthLoading}
-              label="Conectar Google Agenda"
+              label="Entrar com Google"
               onClick={() => {
                 void onConnectGoogle();
               }}

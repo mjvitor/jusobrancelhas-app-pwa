@@ -47,6 +47,7 @@ import {exportStudioToExcel} from '../lib/exportExcel';
 import {Avatar} from './Avatar';
 import {PWAInstallButton} from './PWAInstallButton';
 import {GoogleSignInButton} from './GoogleSignInButton';
+import type {CloudSyncStatus} from '../lib/cloudSync';
 
 interface SettingsViewProps {
   state: StudioState;
@@ -59,6 +60,7 @@ interface SettingsViewProps {
   onNotify: (msg: string) => void;
   googleUser: GoogleCalendarUser | null;
   hasCalendarToken: boolean;
+  cloudStatus: CloudSyncStatus;
   isGoogleAuthLoading: boolean;
   onConnectGoogle: () => Promise<boolean>;
   onSwitchGoogleAccount: () => Promise<boolean>;
@@ -78,6 +80,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNotify,
   googleUser,
   hasCalendarToken,
+  cloudStatus,
   isGoogleAuthLoading,
   onConnectGoogle,
   onSwitchGoogleAccount,
@@ -2104,12 +2107,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
                   <CalendarCheck2 className="w-5 h-5 text-[var(--accent)]" />
-                  <span>Google Agenda Automática</span>
+                  <span>Conta Google e Sincronização entre Aparelhos</span>
                 </h2>
                 <p className="text-xs text-[var(--text-muted)] mt-0.5 leading-relaxed">
-                  Cada profissional conecta a própria conta Google no seu aparelho. Novos
-                  agendamentos, reagendamentos e cancelamentos sincronizam diretamente no seu
-                  calendário.
+                  Entre com a mesma conta Google em outro celular, tablet ou computador para acessar
+                  e editar seus clientes, agenda, financeiro e turnos em tempo real — além de
+                  sincronizar automaticamente com sua Google Agenda.
                 </p>
               </div>
 
@@ -2122,12 +2125,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="text-xs text-[var(--text-secondary)]">
                       {googleUser.email} ·{' '}
                       <span className="text-[var(--success)] font-medium">
-                        {hasCalendarToken ? 'Sincronização ativa' : 'Conta vinculada'}
+                        {cloudStatus === 'connecting' || cloudStatus === 'syncing'
+                          ? 'Sincronizando na nuvem...'
+                          : cloudStatus === 'error'
+                            ? 'Modo local (verifique a conexão)'
+                            : 'Sincronização na nuvem ativa'}
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
-                      Ao agendar, reagendar, cancelar ou reenviar pendentes, o app sincroniza
-                      automaticamente com verificação anti-duplicidade.
+                      Para usar em outro aparelho, basta abrir o app e tocar em{' '}
+                      <strong>Entrar com Google</strong> usando{' '}
+                      <strong>{googleUser.email}</strong>. Google Agenda:{' '}
+                      {hasCalendarToken ? 'ativa' : 'vinculada'}.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -2147,14 +2156,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="min-h-[44px] px-3.5 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)]/35 inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      <span>Desconectar</span>
+                      <span>Sair da conta</span>
                     </button>
                   </div>
                 </div>
               ) : (
                 <GoogleSignInButton
                   loading={isGoogleAuthLoading}
-                  label="Conectar com Google Agenda"
+                  label="Entrar com Google para Sincronizar"
                   onClick={() => {
                     void onConnectGoogle();
                   }}

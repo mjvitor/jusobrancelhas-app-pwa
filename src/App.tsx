@@ -33,6 +33,22 @@ import {
   subscribeGoogleAuthState,
   updateGoogleCalendarEvent,
 } from './lib/googleCalendar';
+import {
+  bootstrapUserCloudStudio,
+  completeServiceInCloud,
+  deleteClientFromCloud,
+  deleteExpenseFromCloud,
+  deleteGalleryPhotoFromCloud,
+  patchAppointmentCalendarLinkInCloud,
+  replaceAllStudioDataInCloud,
+  saveAppointmentToCloud,
+  saveClientToCloud,
+  saveExpenseToCloud,
+  saveGalleryPhotoToCloud,
+  saveSettingsToCloud,
+  subscribeCloudStudio,
+  type CloudSyncStatus,
+} from './lib/cloudSync';
 import {AgendaView} from './components/AgendaView';
 import {ClientsView} from './components/ClientsView';
 import {FinanceView} from './components/FinanceView';
@@ -45,6 +61,7 @@ import {ClientDetailSheet} from './components/ClientDetailSheet';
 import {WhatsAppModal} from './components/WhatsAppModal';
 import {ReceiptModal} from './components/ReceiptModal';
 import {OfflineIndicator} from './components/PWAInstallButton';
+import {CloudLoginGate} from './components/CloudLoginGate';
 
 export default function App() {
   const [state, setState] = useState<StudioState | null>(null);
@@ -54,11 +71,24 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Google Calendar OAuth state (token stays strictly in-memory inside googleCalendar.ts)
+  // Google Account (Cloud Sync + Google Calendar OAuth)
+  const [authReady, setAuthReady] = useState(false);
+  const [localLoaded, setLocalLoaded] = useState(false);
   const [googleUser, setGoogleUser] = useState<GoogleCalendarUser | null>(null);
   const googleUserRef = useRef<GoogleCalendarUser | null>(null);
   const [hasCalendarToken, setHasCalendarToken] = useState(false);
   const [isGoogleAuthLoading, setIsGoogleAuthLoading] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('offline');
+  const [localOnlyMode, setLocalOnlyMode] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('ju_local_only_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const activeCloudUidRef = useRef<string | null>(null);
+  const previousCloudUidRef = useRef<string | null>(null);
+  const settingsDebounceRef = useRef<number | null>(null);
   const [syncingAppointmentIds, setSyncingAppointmentIds] = useState<string[]>([]);
   const [isBulkSyncing, setIsBulkSyncing] = useState(false);
   const inFlightSyncIdsRef = useRef<Set<string>>(new Set());
@@ -94,13 +124,17 @@ export default function App() {
   const notify = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3600);
   }, []);
 
   useEffect(() => {
     let mounted = true;
     loadStudioState().then((loaded) => {
-      if (mounted) setState(loaded);
+      if (mounted) {
+        setState(loaded);
+        stateRef.current = loaded;
+        setLocalLoaded(true);
+      }
     });
     return () => {
       mounted = false;
@@ -118,9 +152,99 @@ export default function App() {
       googleUserRef.current = user;
       setGoogleUser(user);
       setHasCalendarToken(hasToken);
+      setAuthReady(true);
+      if (user) {
+        setLocalOnlyMode(false);
+        try {
+          sessionStorage.removeItem('ju_local_only_mode');
+        } catch {
+          // ignore
+        }
+      }
     });
     return unsubscribe;
   }, []);
+
+  // Real-time Firestore Cloud Sync lifecycle (runs only when authReady && localLoaded && signed in)
+  useEffect(() => {
+    if (!authReady || !localLoaded) return;
+
+    if (!googleUser) {
+      activeCloudUidRef.current = null;
+      setCloudStatus('offline');
+      return;
+    }
+
+    let cancelled = false;
+    let unsubCloud: (() => void) | null = null;
+    const currentUser = googleUser;
+
+    setCloudStatus('connecting');
+
+    const startSync = async () => {
+      try {
+        const switchedFromAnotherCloudAccount =
+          Boolean(previousCloudUidRef.current) &&
+          previousCloudUidRef.current !== currentUser.uid;
+        previousCloudUidRef.current = currentUser.uid;
+        const localSnapshot = switchedFromAnotherCloudAccount
+          ? createEmptyState()
+          : stateRef.current || createEmptyState();
+        const result = await bootstrapUserCloudStudio(currentUser, localSnapshot);
+        if (cancelled) return;
+
+        activeCloudUidRef.current = currentUser.uid;
+        if (result.migratedFromLocal) {
+          notify(
+            'Seus dados deste aparelho foram enviados para a nuvem! Agora você pode entrar com este Google em outros aparelhos.'
+          );
+        }
+
+        unsubCloud = subscribeCloudStudio(
+          currentUser.uid,
+          localSnapshot.settings,
+          (cloudState) => {
+            if (cancelled) return;
+            setState(cloudState);
+            setCloudStatus('synced');
+          },
+          (err) => {
+            if (cancelled) return;
+            setCloudStatus('error');
+            const msg = err.message || '';
+            if (msg.toLowerCase().includes('quota exceeded')) {
+              notify('Limite diário gratuito da nuvem atingido. Renovação automática amanhã.');
+            } else {
+              notify('Não foi possível sincronizar com a nuvem agora. Seus dados locais continuam salvos.');
+            }
+          }
+        );
+      } catch (err) {
+        if (cancelled) return;
+        setCloudStatus('error');
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.toLowerCase().includes('quota exceeded')) {
+          notify('Limite diário gratuito da nuvem atingido. Renovação automática amanhã.');
+        } else {
+          notify('Falha ao conectar sincronização na nuvem. Tente novamente em instantes.');
+        }
+      }
+    };
+
+    void startSync();
+
+    return () => {
+      cancelled = true;
+      if (settingsDebounceRef.current) {
+        window.clearTimeout(settingsDebounceRef.current);
+        settingsDebounceRef.current = null;
+      }
+      if (unsubCloud) unsubCloud();
+      if (activeCloudUidRef.current === currentUser.uid) {
+        activeCloudUidRef.current = null;
+      }
+    };
+  }, [authReady, localLoaded, googleUser?.uid, notify]);
 
   useEffect(() => {
     if (!state) return;
@@ -148,6 +272,30 @@ export default function App() {
     setState((prev) => (prev ? updater(prev) : prev));
   }, []);
 
+  const runCloudWrite = useCallback(
+    (task: (uid: string) => Promise<void>) => {
+      const uid = activeCloudUidRef.current;
+      if (!uid) return;
+      setCloudStatus('syncing');
+      task(uid)
+        .then(() => {
+          if (activeCloudUidRef.current === uid) {
+            setCloudStatus('synced');
+          }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : '';
+          setCloudStatus('error');
+          if (msg.toLowerCase().includes('quota exceeded')) {
+            notify('Limite diário gratuito da nuvem atingido. Renovação automática amanhã.');
+          } else {
+            notify('Alteração salva neste aparelho, mas falhou ao enviar para a nuvem.');
+          }
+        });
+    },
+    [notify]
+  );
+
   // Handlers: Clients
   const handleSaveClient = (client: Client, isEdit: boolean) => {
     updateState((prev) => ({
@@ -156,6 +304,7 @@ export default function App() {
         ? prev.clients.map((c) => (c.id === client.id ? client : c))
         : [client, ...prev.clients],
     }));
+    runCloudWrite((uid) => saveClientToCloud(uid, client, isEdit));
     notify(isEdit ? 'Cadastro da cliente atualizado.' : 'Nova cliente cadastrada.');
   };
 
@@ -164,14 +313,18 @@ export default function App() {
       ...prev,
       clients: [client, ...prev.clients],
     }));
+    runCloudWrite((uid) => saveClientToCloud(uid, client, false));
     notify(`Cliente ${client.name} cadastrada.`);
   };
 
   const handleDeleteClient = (clientId: string) => {
+    const existingClient = stateRef.current?.clients.find((c) => c.id === clientId);
+    const galleryIds = (existingClient?.gallery || []).map((p) => p.id);
     updateState((prev) => ({
       ...prev,
       clients: prev.clients.filter((c) => c.id !== clientId),
     }));
+    runCloudWrite((uid) => deleteClientFromCloud(uid, clientId, galleryIds));
     notify('Cliente removida.');
   };
 
@@ -182,6 +335,7 @@ export default function App() {
         c.id === clientId ? {...c, gallery: [photo, ...c.gallery]} : c
       ),
     }));
+    runCloudWrite((uid) => saveGalleryPhotoToCloud(uid, clientId, photo));
     notify('Fotos adicionadas à galeria da cliente.');
   };
 
@@ -192,20 +346,32 @@ export default function App() {
         c.id === clientId ? {...c, gallery: c.gallery.filter((p) => p.id !== photoId)} : c
       ),
     }));
+    runCloudWrite((uid) => deleteGalleryPhotoFromCloud(uid, photoId));
     notify('Registro removido da galeria.');
   };
 
   const handleAddPackage = (clientId: string, pkg: ClientPackage) => {
+    const existingClient = stateRef.current?.clients.find((c) => c.id === clientId);
+    const updatedClient = existingClient
+      ? {...existingClient, packages: [pkg, ...existingClient.packages]}
+      : null;
     updateState((prev) => ({
       ...prev,
       clients: prev.clients.map((c) =>
         c.id === clientId ? {...c, packages: [pkg, ...c.packages]} : c
       ),
     }));
+    if (updatedClient) {
+      runCloudWrite((uid) => saveClientToCloud(uid, updatedClient, true));
+    }
     notify('Pacote registrado e contabilizado no financeiro.');
   };
 
   const handleRemovePackage = (clientId: string, packageId: string) => {
+    const existingClient = stateRef.current?.clients.find((c) => c.id === clientId);
+    const updatedClient = existingClient
+      ? {...existingClient, packages: existingClient.packages.filter((p) => p.id !== packageId)}
+      : null;
     updateState((prev) => ({
       ...prev,
       clients: prev.clients.map((c) =>
@@ -214,10 +380,17 @@ export default function App() {
           : c
       ),
     }));
+    if (updatedClient) {
+      runCloudWrite((uid) => saveClientToCloud(uid, updatedClient, true));
+    }
     notify('Pacote removido.');
   };
 
   const handleRedeemLoyalty = (clientId: string) => {
+    const existingClient = stateRef.current?.clients.find((c) => c.id === clientId);
+    const updatedClient = existingClient
+      ? {...existingClient, loyaltyRedemptions: (existingClient.loyaltyRedemptions || 0) + 1}
+      : null;
     updateState((prev) => ({
       ...prev,
       clients: prev.clients.map((c) =>
@@ -226,6 +399,9 @@ export default function App() {
           : c
       ),
     }));
+    if (updatedClient) {
+      runCloudWrite((uid) => saveClientToCloud(uid, updatedClient, true));
+    }
     notify('Benefício fidelidade resgatado! Novo ciclo iniciado.');
   };
 
@@ -235,6 +411,7 @@ export default function App() {
       ...prev,
       expenses: [expense, ...prev.expenses],
     }));
+    runCloudWrite((uid) => saveExpenseToCloud(uid, expense));
     notify('Despesa lançada no financeiro.');
   };
 
@@ -243,12 +420,17 @@ export default function App() {
       ...prev,
       expenses: prev.expenses.filter((e) => e.id !== expenseId),
     }));
+    runCloudWrite((uid) => deleteExpenseFromCloud(uid, expenseId));
     notify('Despesa removida.');
   };
 
-  // Handlers: Google Calendar OAuth & Sync
+  // Handlers: Unified Google Account (Cloud Sync + Google Calendar OAuth)
   const handleConnectGoogle = useCallback(
-    async (options?: {switchAccount?: boolean; silentToast?: boolean}): Promise<boolean> => {
+    async (options?: {
+      switchAccount?: boolean;
+      silentToast?: boolean;
+      requireCalendarToken?: boolean;
+    }): Promise<boolean> => {
       setIsGoogleAuthLoading(true);
       try {
         const knownEmail = googleUserRef.current?.email;
@@ -256,12 +438,13 @@ export default function App() {
         const {user, hasToken} = await signInWithGoogleCalendar({
           forceAccountPicker,
           loginHint: forceAccountPicker ? undefined : knownEmail,
+          requireCalendarToken: options?.requireCalendarToken,
         });
         googleUserRef.current = user;
         setGoogleUser(user);
         setHasCalendarToken(hasToken);
         if (!options?.silentToast) {
-          notify(`Google Agenda conectada (${user.email}).`);
+          notify(`Conta Google conectada (${user.email}). Sincronização entre aparelhos ativa!`);
         }
         return true;
       } catch (err) {
@@ -276,7 +459,7 @@ export default function App() {
         notify(
           err instanceof Error
             ? err.message
-            : 'Não foi possível conectar à Google Agenda. Tente novamente.'
+            : 'Não foi possível entrar com sua conta Google. Tente novamente.'
         );
         return false;
       } finally {
@@ -292,16 +475,36 @@ export default function App() {
 
   const ensureCalendarToken = useCallback(async (): Promise<boolean> => {
     if (hasCalendarAccessToken()) return true;
-    return handleConnectGoogle({switchAccount: false, silentToast: true});
+    return handleConnectGoogle({
+      switchAccount: false,
+      silentToast: true,
+      requireCalendarToken: true,
+    });
   }, [handleConnectGoogle]);
 
   const handleDisconnectGoogle = useCallback(async () => {
     try {
+      if (settingsDebounceRef.current) {
+        window.clearTimeout(settingsDebounceRef.current);
+        settingsDebounceRef.current = null;
+      }
+      const wasCloud = Boolean(activeCloudUidRef.current);
+      activeCloudUidRef.current = null;
       await signOutGoogleCalendar();
       googleUserRef.current = null;
       setGoogleUser(null);
       setHasCalendarToken(false);
-      notify('Conta Google desconectada.');
+      setCloudStatus('offline');
+      setLocalOnlyMode(false);
+      try {
+        sessionStorage.removeItem('ju_local_only_mode');
+      } catch {
+        // ignore
+      }
+      if (wasCloud) {
+        setState(createEmptyState());
+      }
+      notify('Conta Google desconectada. Seus dados continuam seguros na nuvem.');
     } catch {
       notify('Não foi possível desconectar agora.');
     }
@@ -333,8 +536,11 @@ export default function App() {
             : a
         ),
       }));
+      runCloudWrite((uid) =>
+        patchAppointmentCalendarLinkInCloud(uid, appointmentId, eventId, htmlLink)
+      );
     },
-    [updateState]
+    [updateState, runCloudWrite]
   );
 
   // Handlers: Appointments
@@ -363,6 +569,7 @@ export default function App() {
         ? prev.appointments.map((a) => (a.id === apt.id ? apt : a))
         : [apt, ...prev.appointments],
     }));
+    runCloudWrite((uid) => saveAppointmentToCloud(uid, apt, isEdit));
 
     if (!options.syncGoogleCalendar) {
       notify(isEdit ? 'Agendamento atualizado.' : 'Agendamento salvo com sucesso.');
@@ -467,6 +674,9 @@ export default function App() {
         );
       }),
     }));
+    if (updatedSnapshot) {
+      runCloudWrite((uid) => saveAppointmentToCloud(uid, updatedSnapshot, true));
+    }
 
     if (syncGoogleCalendar && updatedSnapshot?.googleCalendarEventId && current) {
       const ready = await ensureCalendarToken();
@@ -507,22 +717,27 @@ export default function App() {
     const existing = current?.appointments.find((a) => a.id === appointmentId);
     const linkedEventId = existing?.googleCalendarEventId;
 
+    const cancelledSnapshot: Appointment | null = existing
+      ? {
+          ...existing,
+          status: 'cancelled',
+          cancellation: {
+            requestedBy,
+            reason,
+            timestamp: new Date().toISOString(),
+          },
+        }
+      : null;
+
     updateState((prev) => ({
       ...prev,
       appointments: prev.appointments.map((a) =>
-        a.id === appointmentId
-          ? {
-              ...a,
-              status: 'cancelled',
-              cancellation: {
-                requestedBy,
-                reason,
-                timestamp: new Date().toISOString(),
-              },
-            }
-          : a
+        a.id === appointmentId && cancelledSnapshot ? cancelledSnapshot : a
       ),
     }));
+    if (cancelledSnapshot) {
+      runCloudWrite((uid) => saveAppointmentToCloud(uid, cancelledSnapshot, true));
+    }
 
     if (syncGoogleCalendar && linkedEventId) {
       const ready = await ensureCalendarToken();
@@ -654,14 +869,11 @@ export default function App() {
     beforeAfterPhoto?: BeforeAfterPhoto;
   }) => {
     const now = new Date().toISOString();
-    let completedAptSnapshot: Appointment | null = null;
-
-    updateState((prev) => {
-      const targetApt = prev.appointments.find((a) => a.id === payload.appointmentId);
-      const nextAppointments = prev.appointments.map((a) => {
-        if (a.id !== payload.appointmentId) return a;
-        const updated: Appointment = {
-          ...a,
+    const currentSnapshot = stateRef.current;
+    const targetApt = currentSnapshot?.appointments.find((a) => a.id === payload.appointmentId);
+    const completedAptSnapshot: Appointment | null = targetApt
+      ? {
+          ...targetApt,
           status: 'completed',
           completion: {
             remainingPaid: payload.remainingPaid,
@@ -671,36 +883,40 @@ export default function App() {
             notes: payload.notes,
             completedAt: now,
           },
-        };
-        completedAptSnapshot = updated;
-        return updated;
-      });
+        }
+      : null;
 
-      const nextClients = targetApt
-        ? prev.clients.map((c) => {
-            if (c.id !== targetApt.clientId) return c;
-            const mergedAnamnesis = {
-              ...c.anamnesis,
+    const targetClient = targetApt
+      ? currentSnapshot?.clients.find((c) => c.id === targetApt.clientId)
+      : undefined;
+    const updatedClientSnapshot: Client | undefined =
+      targetApt && targetClient
+        ? {
+            ...targetClient,
+            firstBookingAnswer: 'no' as const,
+            anamnesis: {
+              ...targetClient.anamnesis,
               ...payload.anamnesisUpdates,
-            };
-            const updatedPackages = targetApt.packageId
-              ? c.packages.map((p) =>
+            },
+            packages: targetApt.packageId
+              ? targetClient.packages.map((p) =>
                   p.id === targetApt.packageId
                     ? {...p, usedSessions: Math.min(p.totalSessions, p.usedSessions + 1)}
                     : p
                 )
-              : c.packages;
+              : targetClient.packages,
+            gallery: payload.beforeAfterPhoto
+              ? [payload.beforeAfterPhoto, ...targetClient.gallery]
+              : targetClient.gallery,
+          }
+        : undefined;
 
-            return {
-              ...c,
-              firstBookingAnswer: 'no' as const,
-              anamnesis: mergedAnamnesis,
-              packages: updatedPackages,
-              gallery: payload.beforeAfterPhoto
-                ? [payload.beforeAfterPhoto, ...c.gallery]
-                : c.gallery,
-            };
-          })
+    updateState((prev) => {
+      const nextAppointments = prev.appointments.map((a) =>
+        a.id === payload.appointmentId && completedAptSnapshot ? completedAptSnapshot : a
+      );
+      const nextClients = updatedClientSnapshot
+        ? prev.clients.map((c) => (c.id === updatedClientSnapshot.id ? updatedClientSnapshot : c))
         : prev.clients;
 
       return {
@@ -709,6 +925,17 @@ export default function App() {
         clients: nextClients,
       };
     });
+
+    if (completedAptSnapshot) {
+      runCloudWrite((uid) =>
+        completeServiceInCloud(
+          uid,
+          completedAptSnapshot,
+          updatedClientSnapshot,
+          payload.beforeAfterPhoto
+        )
+      );
+    }
 
     notify('Serviço concluído! Comprovante pronto para envio.');
 
@@ -726,20 +953,44 @@ export default function App() {
   // Handlers: Settings & Data
   const handleUpdateSettings = (nextSettings: StudioSettings) => {
     updateState((prev) => ({...prev, settings: nextSettings}));
+    if (activeCloudUidRef.current && googleUserRef.current) {
+      if (settingsDebounceRef.current) {
+        window.clearTimeout(settingsDebounceRef.current);
+      }
+      const userSnap = googleUserRef.current;
+      settingsDebounceRef.current = window.setTimeout(() => {
+        settingsDebounceRef.current = null;
+        runCloudWrite(() => saveSettingsToCloud(userSnap, nextSettings));
+      }, 900);
+    }
   };
 
   const handleImportState = (imported: StudioState) => {
     setState(imported);
+    if (activeCloudUidRef.current && googleUserRef.current) {
+      const userSnap = googleUserRef.current;
+      runCloudWrite(() => replaceAllStudioDataInCloud(userSnap, imported));
+    }
   };
 
   const handleClearData = () => {
     if (!state) return;
-    setState(createEmptyState(state.settings));
+    const cleared = createEmptyState(state.settings);
+    setState(cleared);
+    if (activeCloudUidRef.current && googleUserRef.current) {
+      const userSnap = googleUserRef.current;
+      runCloudWrite(() => replaceAllStudioDataInCloud(userSnap, cleared));
+    }
     notify('Todos os clientes, agendamentos e despesas foram limpos.');
   };
 
   const handleRestoreDemoData = () => {
-    setState(createSeedState());
+    const seeded = createSeedState();
+    setState(seeded);
+    if (activeCloudUidRef.current && googleUserRef.current) {
+      const userSnap = googleUserRef.current;
+      runCloudWrite(() => replaceAllStudioDataInCloud(userSnap, seeded));
+    }
     notify('Dados de exemplo restaurados.');
   };
 
@@ -748,7 +999,7 @@ export default function App() {
     setActiveTab('config');
   };
 
-  if (!state) {
+  if (!state || !authReady) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
         <div className="text-center space-y-2">
@@ -758,6 +1009,28 @@ export default function App() {
           <p className="text-xs">Carregando estúdio...</p>
         </div>
       </div>
+    );
+  }
+
+  const hasLocalRecords =
+    state.clients.length > 0 || state.appointments.length > 0 || state.expenses.length > 0;
+
+  // Show clean Google Login gate on a fresh/second device (or right after Sign Out)
+  if (!googleUser && !localOnlyMode && !hasLocalRecords) {
+    return (
+      <CloudLoginGate
+        studioName={state.settings.studioName}
+        isLoading={isGoogleAuthLoading}
+        onSignInGoogle={() => handleConnectGoogle()}
+        onContinueLocal={() => {
+          setLocalOnlyMode(true);
+          try {
+            sessionStorage.setItem('ju_local_only_mode', '1');
+          } catch {
+            // ignore
+          }
+        }}
+      />
     );
   }
 
@@ -869,6 +1142,7 @@ export default function App() {
             settings={state.settings}
             googleUser={googleUser}
             hasCalendarToken={hasCalendarToken}
+            cloudStatus={cloudStatus}
             isGoogleAuthLoading={isGoogleAuthLoading}
             syncingAppointmentIds={syncingAppointmentIds}
             isBulkSyncing={isBulkSyncing}
@@ -943,6 +1217,7 @@ export default function App() {
             onNotify={notify}
             googleUser={googleUser}
             hasCalendarToken={hasCalendarToken}
+            cloudStatus={cloudStatus}
             isGoogleAuthLoading={isGoogleAuthLoading}
             onConnectGoogle={handleConnectGoogle}
             onSwitchGoogleAccount={handleSwitchGoogleAccount}

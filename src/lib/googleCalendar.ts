@@ -1,21 +1,16 @@
-import {getApp, getApps, initializeApp} from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {auth} from './firebase';
 import type {Appointment, Client, GoogleCalendarUser, StudioSettings} from '../types';
 import {formatCurrency, formatPhoneDisplay, getRemainingAmount} from './utils';
 
 const CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
 const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
-
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 // Strictly in-memory OAuth access token cache — never persisted in localStorage/sessionStorage
 let cachedAccessToken: string | null = null;
@@ -59,13 +54,15 @@ export function subscribeGoogleAuthState(
 }
 
 /**
- * Connects to Google Calendar.
+ * Connects to Google (unified Firebase Auth for Cloud Sync + Google Calendar scope).
  * - Uses `login_hint` when reconnecting an already-known account so Google skips the account picker.
  * - Uses `prompt: 'select_account'` on first sign-in or when explicitly switching accounts.
+ * - If `requireCalendarToken` is false (default for studio sign-in), succeeds for Cloud Sync even if Calendar scope was skipped.
  */
 export async function signInWithGoogleCalendar(options?: {
   forceAccountPicker?: boolean;
   loginHint?: string;
+  requireCalendarToken?: boolean;
 }): Promise<{
   user: GoogleCalendarUser;
   hasToken: boolean;
@@ -96,13 +93,13 @@ export async function signInWithGoogleCalendar(options?: {
     throw new Error('Não foi possível identificar o e-mail da conta Google selecionada.');
   }
 
-  if (!accessToken) {
+  if (options?.requireCalendarToken && !accessToken) {
     throw new CalendarAuthError(
       'Permissão da Google Agenda não retornada. Tente conectar novamente.'
     );
   }
 
-  return {user: mapped, hasToken: true};
+  return {user: mapped, hasToken: Boolean(accessToken)};
 }
 
 export async function signOutGoogleCalendar(): Promise<void> {

@@ -1,0 +1,394 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalMap(data, key) {
+      return !(key in data) || data[key] is map;
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTimeKey(val) {
+      return val is string && val.size() == 5 && val.matches('^\\d{2}:\\d{2}$');
+    }
+
+    function hasParentStudio(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidUserStudio(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'email', 'displayName', 'schemaVersion', 'settings', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'email', 'displayName', 'schemaVersion', 'settings', 'migratedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.schemaVersion is string && data.schemaVersion.size() >= 1 && data.schemaVersion.size() <= 20 &&
+        data.settings is map &&
+        isOptionalString(data, 'migratedAt', 40) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data, userId, clientId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'name', 'phone', 'anamnesis', 'packages',
+          'loyaltyRedemptions', 'localCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'name', 'phone', 'instagram', 'address', 'photoUrl',
+          'firstBookingAnswer', 'anamnesis', 'packages', 'loyaltyRedemptions',
+          'notes', 'localCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.id) &&
+        data.id == clientId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.phone is string && data.phone.size() <= 30 &&
+        isOptionalString(data, 'instagram', 80) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'photoUrl', 220000) &&
+        (!('firstBookingAnswer' in data) ||
+          data.firstBookingAnswer == null ||
+          data.firstBookingAnswer in ['yes', 'no']) &&
+        data.anamnesis is map &&
+        data.packages is list &&
+        data.packages.size() <= 50 &&
+        (data.packages.size() == 0 || data.packages[0] is map) &&
+        data.loyaltyRedemptions is number &&
+        data.loyaltyRedemptions >= 0 &&
+        data.loyaltyRedemptions <= 10000 &&
+        isOptionalString(data, 'notes', 2000) &&
+        data.localCreatedAt is string && data.localCreatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryPhoto(data, userId, photoId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'clientId', 'date', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'clientId', 'appointmentId', 'date', 'serviceName',
+          'beforeUrl', 'afterUrl', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.id) &&
+        data.id == photoId &&
+        isValidId(data.clientId) &&
+        isOptionalString(data, 'appointmentId', 128) &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 20 &&
+        isOptionalString(data, 'serviceName', 160) &&
+        isOptionalString(data, 'beforeUrl', 360000) &&
+        isOptionalString(data, 'afterUrl', 360000) &&
+        isOptionalString(data, 'notes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppointment(data, userId, appointmentId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'clientId', 'serviceIds', 'serviceNames', 'durationMinutes',
+          'date', 'time', 'locationType', 'locationAddress', 'totalPrice',
+          'depositPaid', 'depositAmount', 'status', 'rescheduleHistory',
+          'localCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'clientId', 'serviceIds', 'serviceNames', 'durationMinutes',
+          'date', 'time', 'locationType', 'locationAddress', 'totalPrice',
+          'depositPaid', 'depositAmount', 'depositPaymentMethod', 'depositPaidAt',
+          'packageId', 'packageName', 'status', 'rescheduleHistory',
+          'cancellation', 'completion', 'notes', 'googleCalendarEventId',
+          'googleCalendarEventLink', 'localCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.id) &&
+        data.id == appointmentId &&
+        isValidId(data.clientId) &&
+        data.serviceIds is list &&
+        data.serviceIds.size() <= 20 &&
+        (data.serviceIds.size() == 0 || data.serviceIds[0] is string) &&
+        data.serviceNames is list &&
+        data.serviceNames.size() <= 20 &&
+        (data.serviceNames.size() == 0 || data.serviceNames[0] is string) &&
+        data.durationMinutes is number &&
+        data.durationMinutes >= 5 &&
+        data.durationMinutes <= 720 &&
+        isValidDateKey(data.date) &&
+        isValidTimeKey(data.time) &&
+        data.locationType in ['salon', 'home'] &&
+        data.locationAddress is string && data.locationAddress.size() <= 300 &&
+        data.totalPrice is number &&
+        data.totalPrice >= 0 &&
+        data.totalPrice <= 1000000 &&
+        data.depositPaid is bool &&
+        data.depositAmount is number &&
+        data.depositAmount >= 0 &&
+        data.depositAmount <= 1000000 &&
+        isOptionalString(data, 'depositPaymentMethod', 60) &&
+        isOptionalString(data, 'depositPaidAt', 40) &&
+        isOptionalString(data, 'packageId', 128) &&
+        isOptionalString(data, 'packageName', 120) &&
+        data.status in ['scheduled', 'completed', 'cancelled'] &&
+        data.rescheduleHistory is list &&
+        data.rescheduleHistory.size() <= 50 &&
+        (data.rescheduleHistory.size() == 0 || data.rescheduleHistory[0] is map) &&
+        isOptionalMap(data, 'cancellation') &&
+        isOptionalMap(data, 'completion') &&
+        isOptionalString(data, 'notes', 2000) &&
+        isOptionalString(data, 'googleCalendarEventId', 256) &&
+        isOptionalString(data, 'googleCalendarEventLink', 500) &&
+        data.localCreatedAt is string && data.localCreatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidExpense(data, userId, expenseId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'description', 'category', 'amount', 'date',
+          'paymentMethod', 'localCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'description', 'category', 'amount', 'date',
+          'paymentMethod', 'notes', 'localCreatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.id) &&
+        data.id == expenseId &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000 &&
+        isValidDateKey(data.date) &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 60 &&
+        isOptionalString(data, 'notes', 1000) &&
+        data.localCreatedAt is string && data.localCreatedAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Root Studio Document: /users/{userId}
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserStudio(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserStudio(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'schemaVersion', 'settings', 'migratedAt', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /users/{userId}/clients/{clientId}
+      // -----------------------------------------------------------------------
+      match /clients/{clientId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(clientId);
+        allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(clientId) &&
+          isValidClient(incoming(), userId, clientId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(clientId) &&
+          isValidClient(incoming(), userId, clientId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId) && (
+            // Action 1: Update client profile, anamnesis, packages, loyalty, or notes
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'instagram', 'address', 'photoUrl',
+              'firstBookingAnswer', 'anamnesis', 'packages', 'loyaltyRedemptions',
+              'notes', 'localCreatedAt', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(clientId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /users/{userId}/galleryPhotos/{photoId}
+      // -----------------------------------------------------------------------
+      match /galleryPhotos/{photoId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(photoId);
+        allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(photoId) &&
+          isValidGalleryPhoto(incoming(), userId, photoId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(photoId) &&
+          isValidGalleryPhoto(incoming(), userId, photoId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().clientId == existing().clientId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'appointmentId', 'date', 'serviceName', 'beforeUrl', 'afterUrl', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(photoId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /users/{userId}/appointments/{appointmentId}
+      // -----------------------------------------------------------------------
+      match /appointments/{appointmentId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(appointmentId);
+        allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(appointmentId) &&
+          isValidAppointment(incoming(), userId, appointmentId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(appointmentId) &&
+          isValidAppointment(incoming(), userId, appointmentId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId) && (
+            // Action 1: Edit, reschedule, sync calendar, complete, or cancel an active scheduled appointment
+            (existing().status == 'scheduled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'clientId', 'serviceIds', 'serviceNames', 'durationMinutes',
+                'date', 'time', 'locationType', 'locationAddress', 'totalPrice',
+                'depositPaid', 'depositAmount', 'depositPaymentMethod', 'depositPaidAt',
+                'packageId', 'packageName', 'status', 'rescheduleHistory',
+                'cancellation', 'completion', 'notes', 'googleCalendarEventId',
+                'googleCalendarEventLink', 'localCreatedAt', 'updatedAt'
+              ])) ||
+            // Action 2: Post-cancellation cleanup of Google Calendar event link only (terminal state preserved)
+            (existing().status == 'cancelled' &&
+              incoming().status == 'cancelled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'googleCalendarEventId', 'googleCalendarEventLink', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(appointmentId);
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /users/{userId}/expenses/{expenseId}
+      // -----------------------------------------------------------------------
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming(), userId, expenseId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming(), userId, expenseId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasParentStudio(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'description', 'category', 'amount', 'date', 'paymentMethod', 'notes', 'localCreatedAt', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(expenseId);
+      }
+    }
+  }
+}
