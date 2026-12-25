@@ -147,7 +147,7 @@ function buildCalendarEventBody(
   const servicesLabel = appointment.serviceNames.join(' + ') || 'Design de Sobrancelhas';
   const remaining = getRemainingAmount(appointment);
 
-  const summary = `${settings.studioName || 'JU SOBRANCELHAS'} - ${clientName} - ${servicesLabel}`;
+  const summary = `${clientName} - ${servicesLabel}`;
   const location = appointment.locationAddress || settings.defaultAddress || '';
 
   const descLines = [

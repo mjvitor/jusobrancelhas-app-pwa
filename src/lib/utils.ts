@@ -138,7 +138,7 @@ export function buildGoogleCalendarUrl(
 ): string {
   const clientName = client?.name || 'Cliente';
   const servicesLabel = appointment.serviceNames.join(' + ') || 'Atendimento';
-  const title = `${settings.studioName} - ${clientName} - ${servicesLabel}`;
+  const title = `${clientName} - ${servicesLabel}`;
 
   const [y, m, d] = appointment.date.split('-').map(Number);
   const [hh, mm] = appointment.time.split(':').map(Number);
