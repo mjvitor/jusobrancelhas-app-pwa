@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   LogOut,
   MessageSquareText,
+  Minus,
   Palette,
   Plus,
   RotateCcw,
@@ -103,6 +104,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Confirmations
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSeed, setConfirmSeed] = useState(false);
+
+  // Loyalty goal local string state (prevents mobile keyboard snapping back to 5 when clearing)
+  const [loyaltyGoalInput, setLoyaltyGoalInput] = useState(String(settings.loyaltyGoal));
+
+  useEffect(() => {
+    setLoyaltyGoalInput(String(settings.loyaltyGoal));
+  }, [settings.loyaltyGoal]);
+
+  const loyaltyEnabled = settings.loyaltyEnabled !== false;
 
   const patchSettings = (partial: Partial<StudioSettings>) => {
     onUpdateSettings({...settings, ...partial});
@@ -872,47 +882,129 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* Right Column: Loyalty + Payment Methods + Expense Categories */}
           <div className="space-y-5">
             {/* Cartão Fidelidade */}
-            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
-              <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                <Award className="w-5 h-5 text-[var(--accent)]" />
-                <span>Cartão Fidelidade</span>
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label
-                    htmlFor="loyalty-goal"
-                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Award className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                  <span>Cartão Fidelidade</span>
+                </h2>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={loyaltyEnabled}
+                  onClick={() => {
+                    const nextEnabled = !loyaltyEnabled;
+                    patchSettings({loyaltyEnabled: nextEnabled});
+                    onNotify(
+                      nextEnabled
+                        ? 'Cartão Fidelidade ativado.'
+                        : 'Cartão Fidelidade desativado.'
+                    );
+                  }}
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors shrink-0 cursor-pointer ${
+                    loyaltyEnabled
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-4.5 rounded-full p-0.5 flex items-center transition-colors ${
+                      loyaltyEnabled ? 'bg-[var(--accent)] justify-end' : 'bg-[var(--border-hairline)] justify-start'
+                    }`}
                   >
-                    Meta de visitas
-                  </label>
-                  <input
-                    id="loyalty-goal"
-                    type="number"
-                    min="2"
-                    max="20"
-                    value={settings.loyaltyGoal}
-                    onChange={(e) =>
-                      patchSettings({loyaltyGoal: Math.max(2, Number(e.target.value) || 5)})
-                    }
-                    className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm font-numeric text-[var(--text-primary)]"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="loyalty-reward"
-                    className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
-                  >
-                    Benefício ao completar
-                  </label>
-                  <input
-                    id="loyalty-reward"
-                    type="text"
-                    value={settings.loyaltyRewardLabel}
-                    onChange={(e) => patchSettings({loyaltyRewardLabel: e.target.value})}
-                    className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)]"
-                  />
-                </div>
+                    <span className="w-3.5 h-3.5 rounded-full bg-white shadow-xs" />
+                  </span>
+                  <span>{loyaltyEnabled ? 'Ativo' : 'Desativado'}</span>
+                </button>
               </div>
+
+              {loyaltyEnabled ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="loyalty-goal"
+                      className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                    >
+                      Meta de visitas
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Diminuir meta de visitas"
+                        disabled={settings.loyaltyGoal <= 1}
+                        onClick={() => {
+                          const next = Math.max(1, settings.loyaltyGoal - 1);
+                          setLoyaltyGoalInput(String(next));
+                          patchSettings({loyaltyGoal: next});
+                        }}
+                        className="min-h-[44px] min-w-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        id="loyalty-goal"
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={loyaltyGoalInput}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                          setLoyaltyGoalInput(digits);
+                          const parsed = Number(digits);
+                          if (digits !== '' && parsed >= 1 && parsed <= 50) {
+                            patchSettings({loyaltyGoal: parsed});
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = Number(loyaltyGoalInput);
+                          const valid =
+                            loyaltyGoalInput !== '' && parsed >= 1
+                              ? Math.min(50, parsed)
+                              : settings.loyaltyGoal || 5;
+                          setLoyaltyGoalInput(String(valid));
+                          if (valid !== settings.loyaltyGoal) {
+                            patchSettings({loyaltyGoal: valid});
+                          }
+                        }}
+                        className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-center text-sm font-numeric font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Aumentar meta de visitas"
+                        disabled={settings.loyaltyGoal >= 50}
+                        onClick={() => {
+                          const next = Math.min(50, settings.loyaltyGoal + 1);
+                          setLoyaltyGoalInput(String(next));
+                          patchSettings({loyaltyGoal: next});
+                        }}
+                        className="min-h-[44px] min-w-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="loyalty-reward"
+                      className="block text-xs font-semibold text-[var(--text-secondary)] mb-1"
+                    >
+                      Benefício ao completar
+                    </label>
+                    <input
+                      id="loyalty-reward"
+                      type="text"
+                      value={settings.loyaltyRewardLabel}
+                      onChange={(e) => patchSettings({loyaltyRewardLabel: e.target.value})}
+                      className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                  O Cartão Fidelidade está oculto na ficha das clientes e nos comprovantes. O
+                  histórico continua preservado caso queira reativar depois.
+                </p>
+              )}
             </div>
 
             {/* Formas de Pagamento */}

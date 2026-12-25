@@ -62,8 +62,12 @@ function normalizeState(raw: unknown): StudioState | null {
         candidate.settings?.expenseCategories && candidate.settings.expenseCategories.length > 0
           ? candidate.settings.expenseCategories
           : defaults.expenseCategories,
+      loyaltyEnabled:
+        typeof candidate.settings?.loyaltyEnabled === 'boolean'
+          ? candidate.settings.loyaltyEnabled
+          : defaults.loyaltyEnabled,
       loyaltyGoal:
-        typeof candidate.settings?.loyaltyGoal === 'number' && candidate.settings.loyaltyGoal >= 2
+        typeof candidate.settings?.loyaltyGoal === 'number' && candidate.settings.loyaltyGoal >= 1
           ? candidate.settings.loyaltyGoal
           : defaults.loyaltyGoal,
       loyaltyRewardLabel:

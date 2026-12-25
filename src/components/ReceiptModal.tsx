@@ -40,7 +40,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const totalPaid = deposit + remainingPaid + tip;
     const method = appointment.completion?.paymentMethod || 'Confirmado';
 
-    const goal = Math.max(2, settings.loyaltyGoal || 5);
+    const loyaltyEnabled = settings.loyaltyEnabled !== false;
+    const goal = Math.max(1, settings.loyaltyGoal || 5);
     const cycleVisits = Math.max(
       0,
       completedCountForClient - (client.loyaltyRedemptions || 0) * goal
@@ -66,8 +67,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       tip > 0 ? `Caixinha: ${formatCurrency(tip)}` : '',
       `*Total pago: ${formatCurrency(totalPaid)}*`,
       `────────────────────`,
-      `Cartão Fidelidade: ${loyaltyProgress}/${goal} visitas`,
-      loyaltyProgress >= goal
+      loyaltyEnabled ? `Cartão Fidelidade: ${loyaltyProgress}/${goal} visitas` : '',
+      loyaltyEnabled && loyaltyProgress >= goal
         ? `Você completou seu cartão fidelidade (${settings.loyaltyRewardLabel})!`
         : '',
       `Obrigada pela preferência! — ${settings.professionalName}`,
@@ -79,6 +80,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       tip,
       totalPaid,
       method,
+      loyaltyEnabled,
       loyaltyProgress,
       goal,
       whatsappText: lines.join('\n'),
@@ -93,7 +95,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const isDark = themeMeta.isDark;
 
     const width = 840;
-    const height = 1040;
+    const height = summary.loyaltyEnabled ? 1040 : 900;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
@@ -185,29 +187,31 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     drawDivider();
     drawRow('TOTAL PAGO', formatCurrency(summary.totalPaid), true);
 
-    // Loyalty Strip
-    y += 16;
-    ctx.fillStyle = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.035)';
-    ctx.fillRect(leftX, y, rightX - leftX, 118);
+    // Loyalty Strip (only when enabled)
+    if (summary.loyaltyEnabled) {
+      y += 16;
+      ctx.fillStyle = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.035)';
+      ctx.fillRect(leftX, y, rightX - leftX, 118);
 
-    ctx.textAlign = 'center';
-    ctx.fillStyle = textPrimary;
-    ctx.font = '600 22px sans-serif';
-    ctx.fillText(
-      `Cartão Fidelidade: ${summary.loyaltyProgress} de ${summary.goal} visitas`,
-      width / 2,
-      y + 48
-    );
+      ctx.textAlign = 'center';
+      ctx.fillStyle = textPrimary;
+      ctx.font = '600 22px sans-serif';
+      ctx.fillText(
+        `Cartão Fidelidade: ${summary.loyaltyProgress} de ${summary.goal} visitas`,
+        width / 2,
+        y + 48
+      );
 
-    ctx.fillStyle = textMuted;
-    ctx.font = '500 18px sans-serif';
-    ctx.fillText(
-      summary.loyaltyProgress >= summary.goal
-        ? `Benefício liberado: ${settings.loyaltyRewardLabel}`
-        : `Complete ${summary.goal} visitas e ganhe: ${settings.loyaltyRewardLabel}`,
-      width / 2,
-      y + 88
-    );
+      ctx.fillStyle = textMuted;
+      ctx.font = '500 18px sans-serif';
+      ctx.fillText(
+        summary.loyaltyProgress >= summary.goal
+          ? `Benefício liberado: ${settings.loyaltyRewardLabel}`
+          : `Complete ${summary.goal} visitas e ganhe: ${settings.loyaltyRewardLabel}`,
+        width / 2,
+        y + 88
+      );
+    }
 
     // Footer
     ctx.textAlign = 'center';
@@ -403,16 +407,18 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </span>
           </div>
 
-          <div className="rounded-xl bg-[var(--bg-subtle)]/70 p-3 text-center space-y-0.5">
-            <div className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
-              Cartão Fidelidade: {summary.loyaltyProgress} de {summary.goal} visitas
+          {summary.loyaltyEnabled && (
+            <div className="rounded-xl bg-[var(--bg-subtle)]/70 p-3 text-center space-y-0.5">
+              <div className="text-xs font-semibold text-[var(--text-primary)] tabular-nums">
+                Cartão Fidelidade: {summary.loyaltyProgress} de {summary.goal} visitas
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                {summary.loyaltyProgress >= summary.goal
+                  ? `Benefício liberado: ${settings.loyaltyRewardLabel}`
+                  : `Meta: ${settings.loyaltyRewardLabel}`}
+              </div>
             </div>
-            <div className="text-[11px] text-[var(--text-secondary)]">
-              {summary.loyaltyProgress >= summary.goal
-                ? `Benefício liberado: ${settings.loyaltyRewardLabel}`
-                : `Meta: ${settings.loyaltyRewardLabel}`}
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </ModalSheet>

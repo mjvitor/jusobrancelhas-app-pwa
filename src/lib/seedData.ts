@@ -31,6 +31,7 @@ export function createDefaultSettings(): StudioSettings {
       'Equipamentos',
       'Outros',
     ],
+    loyaltyEnabled: true,
     loyaltyGoal: 5,
     loyaltyRewardLabel: 'Mimo ou 20% de desconto na manutenção',
     anamnesisQuestions: [

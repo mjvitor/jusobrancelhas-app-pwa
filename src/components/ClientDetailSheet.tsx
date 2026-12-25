@@ -114,7 +114,7 @@ export const ClientDetailSheet: React.FC<ClientDetailSheetProps> = ({
       ratings.length > 0 ? ratings.reduce((a, b) => a + b, 0) / ratings.length : null;
     const daysSince = client ? getDaysSinceLastVisit(client.id, appointments) : null;
 
-    const goal = Math.max(2, settings.loyaltyGoal || 5);
+    const goal = Math.max(1, settings.loyaltyGoal || 5);
     const redemptions = client?.loyaltyRedemptions || 0;
     const currentCycleVisits = Math.max(0, completed.length - redemptions * goal);
     const canRedeem = currentCycleVisits >= goal;
@@ -289,54 +289,56 @@ export const ClientDetailSheet: React.FC<ClientDetailSheetProps> = ({
         </div>
 
         {/* Cartão Fidelidade */}
-        <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                <span>Cartão Fidelidade</span>
-              </h3>
-              <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                {stats.canRedeem
-                  ? `Meta atingida! Benefício: ${settings.loyaltyRewardLabel}`
-                  : `${Math.min(stats.currentCycleVisits, stats.goal)} de ${stats.goal} visitas · ${settings.loyaltyRewardLabel}`}
-              </p>
+        {settings.loyaltyEnabled !== false && (
+          <section className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                  <span>Cartão Fidelidade</span>
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  {stats.canRedeem
+                    ? `Meta atingida! Benefício: ${settings.loyaltyRewardLabel}`
+                    : `${Math.min(stats.currentCycleVisits, stats.goal)} de ${stats.goal} visitas · ${settings.loyaltyRewardLabel}`}
+                </p>
+              </div>
+              {stats.redemptions > 0 && (
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                  {stats.redemptions} resgate{stats.redemptions === 1 ? '' : 's'}
+                </span>
+              )}
             </div>
-            {stats.redemptions > 0 && (
-              <span className="text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
-                {stats.redemptions} resgate{stats.redemptions === 1 ? '' : 's'}
-              </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {Array.from({length: stats.goal}).map((_, idx) => {
+                const filled = idx < stats.currentCycleVisits;
+                return (
+                  <div
+                    key={idx}
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center font-numeric text-xs font-semibold ${
+                      filled
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-ink)]'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {idx + 1}
+                  </div>
+                );
+              })}
+            </div>
+
+            {stats.canRedeem && (
+              <button
+                type="button"
+                onClick={() => onRedeemLoyalty(client.id)}
+                className="w-full min-h-[42px] rounded-xl bg-[var(--success)] text-white text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+              >
+                Registrar Resgate do Benefício e Iniciar Novo Ciclo
+              </button>
             )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {Array.from({length: stats.goal}).map((_, idx) => {
-              const filled = idx < stats.currentCycleVisits;
-              return (
-                <div
-                  key={idx}
-                  className={`w-9 h-9 rounded-full border flex items-center justify-center font-numeric text-xs font-semibold ${
-                    filled
-                      ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-ink)]'
-                      : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  {idx + 1}
-                </div>
-              );
-            })}
-          </div>
-
-          {stats.canRedeem && (
-            <button
-              type="button"
-              onClick={() => onRedeemLoyalty(client.id)}
-              className="w-full min-h-[42px] rounded-xl bg-[var(--success)] text-white text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              Registrar Resgate do Benefício e Iniciar Novo Ciclo
-            </button>
-          )}
-        </section>
+          </section>
+        )}
 
         {/* Pacotes de Manutenção */}
         <section className="space-y-3">

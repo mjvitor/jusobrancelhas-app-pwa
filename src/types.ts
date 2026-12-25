@@ -162,6 +162,7 @@ export interface StudioSettings {
   services: ServiceItem[];
   paymentMethods: string[];
   expenseCategories: string[];
+  loyaltyEnabled: boolean;
   loyaltyGoal: number;
   loyaltyRewardLabel: string;
   anamnesisQuestions: AnamnesisQuestion[];
