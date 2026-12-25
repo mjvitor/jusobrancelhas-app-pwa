@@ -22,7 +22,7 @@ import type {
 } from './types';
 import {loadStudioState, saveStudioState} from './lib/db';
 import {createEmptyState, createSeedState} from './lib/seedData';
-import {generateId, THEME_OPTIONS} from './lib/utils';
+import {generateId, THEME_OPTIONS, toDateKey} from './lib/utils';
 import {
   CalendarAuthError,
   createGoogleCalendarEvent,
@@ -61,6 +61,7 @@ export default function App() {
   const [isGoogleAuthLoading, setIsGoogleAuthLoading] = useState(false);
   const [syncingAppointmentIds, setSyncingAppointmentIds] = useState<string[]>([]);
   const [isBulkSyncing, setIsBulkSyncing] = useState(false);
+  const inFlightSyncIdsRef = useRef<Set<string>>(new Set());
 
   // Modals state
   const [appointmentModalOpen, setAppointmentModalOpen] = useState(false);
@@ -396,7 +397,21 @@ export default function App() {
       } else {
         const res = await createGoogleCalendarEvent(apt, client, settings);
         patchAppointmentCalendarLink(apt.id, res.eventId, res.htmlLink);
-        notify('Agendamento salvo e criado na Google Agenda!');
+        const todayKey = toDateKey(new Date());
+        const otherPending = (stateRef.current?.appointments || []).filter(
+          (a) =>
+            a.id !== apt.id &&
+            a.status === 'scheduled' &&
+            a.date >= todayKey &&
+            !a.googleCalendarEventId
+        ).length;
+        if (otherPending > 0) {
+          notify(
+            `Salvo na Google Agenda! Você tem ${otherPending} pendente${otherPending === 1 ? '' : 's'} para reenviar.`
+          );
+        } else {
+          notify('Agendamento salvo e criado na Google Agenda!');
+        }
       }
       return true;
     } catch (err) {
@@ -534,44 +549,93 @@ export default function App() {
 
   const handleSyncSingleAppointment = async (apt: Appointment) => {
     const current = stateRef.current;
-    if (!current) return;
-    setSyncingAppointmentIds((prev) => [...prev, apt.id]);
+    if (!current || inFlightSyncIdsRef.current.has(apt.id)) return;
+    const latestApt = current.appointments.find((a) => a.id === apt.id) || apt;
+    if (latestApt.googleCalendarEventId) {
+      notify('Este agendamento já está sincronizado na Google Agenda.');
+      return;
+    }
+
+    inFlightSyncIdsRef.current.add(apt.id);
+    setSyncingAppointmentIds((prev) => (prev.includes(apt.id) ? prev : [...prev, apt.id]));
     try {
       const ready = await ensureCalendarToken();
       if (!ready) return;
-      const client = current.clients.find((c) => c.id === apt.clientId);
-      const res = await createGoogleCalendarEvent(apt, client, current.settings);
-      patchAppointmentCalendarLink(apt.id, res.eventId, res.htmlLink);
-      notify('Agendamento enviado para a Google Agenda!');
+      const client = current.clients.find((c) => c.id === latestApt.clientId);
+      const res = await createGoogleCalendarEvent(latestApt, client, current.settings);
+      patchAppointmentCalendarLink(latestApt.id, res.eventId, res.htmlLink);
+      notify(
+        res.alreadyExisted
+          ? 'Já estava na Google Agenda — vínculo restaurado sem duplicar.'
+          : 'Agendamento enviado para a Google Agenda!'
+      );
     } catch (err) {
       handleCalendarError(err, 'Não foi possível enviar para a Google Agenda.');
     } finally {
+      inFlightSyncIdsRef.current.delete(apt.id);
       setSyncingAppointmentIds((prev) => prev.filter((id) => id !== apt.id));
     }
   };
 
   const handleBulkSyncAppointments = async (apts: Appointment[]) => {
     const current = stateRef.current;
-    if (!current || apts.length === 0) return;
+    if (!current || apts.length === 0 || isBulkSyncing) return;
     setIsBulkSyncing(true);
-    let syncedCount = 0;
+    let createdCount = 0;
+    let linkedExistingCount = 0;
     try {
       const ready = await ensureCalendarToken();
       if (!ready) return;
+
       for (const apt of apts) {
-        const client = current.clients.find((c) => c.id === apt.clientId);
-        const res = await createGoogleCalendarEvent(apt, client, current.settings);
-        patchAppointmentCalendarLink(apt.id, res.eventId, res.htmlLink);
-        syncedCount += 1;
+        const liveState = stateRef.current;
+        const liveApt = liveState?.appointments.find((a) => a.id === apt.id);
+        if (
+          !liveState ||
+          !liveApt ||
+          liveApt.status !== 'scheduled' ||
+          liveApt.googleCalendarEventId ||
+          inFlightSyncIdsRef.current.has(liveApt.id)
+        ) {
+          continue;
+        }
+
+        inFlightSyncIdsRef.current.add(liveApt.id);
+        try {
+          const client = liveState.clients.find((c) => c.id === liveApt.clientId);
+          const res = await createGoogleCalendarEvent(liveApt, client, liveState.settings);
+          patchAppointmentCalendarLink(liveApt.id, res.eventId, res.htmlLink);
+          if (res.alreadyExisted) {
+            linkedExistingCount += 1;
+          } else {
+            createdCount += 1;
+          }
+        } finally {
+          inFlightSyncIdsRef.current.delete(liveApt.id);
+        }
       }
-      notify(
-        `${syncedCount} agendamento${syncedCount === 1 ? '' : 's'} sincronizado${syncedCount === 1 ? '' : 's'} na Google Agenda!`
-      );
+
+      if (createdCount > 0 && linkedExistingCount > 0) {
+        notify(
+          `${createdCount} enviado${createdCount === 1 ? '' : 's'} e ${linkedExistingCount} já existia${linkedExistingCount === 1 ? '' : 'm'} (vinculado${linkedExistingCount === 1 ? '' : 's'} sem duplicar).`
+        );
+      } else if (createdCount > 0) {
+        notify(
+          `${createdCount} agendamento${createdCount === 1 ? '' : 's'} enviado${createdCount === 1 ? '' : 's'} para a Google Agenda!`
+        );
+      } else if (linkedExistingCount > 0) {
+        notify(
+          `${linkedExistingCount} agendamento${linkedExistingCount === 1 ? '' : 's'} já estava${linkedExistingCount === 1 ? '' : 'm'} na Google Agenda — vínculo atualizado sem duplicar.`
+        );
+      } else {
+        notify('Todos os agendamentos já estão sincronizados na Google Agenda.');
+      }
     } catch (err) {
+      const totalDone = createdCount + linkedExistingCount;
       handleCalendarError(
         err,
-        syncedCount > 0
-          ? `${syncedCount} enviados antes de ocorrer um erro na Google Agenda.`
+        totalDone > 0
+          ? `${totalDone} processado${totalDone === 1 ? '' : 's'} antes de ocorrer um erro na Google Agenda.`
           : 'Erro ao sincronizar agendamentos com a Google Agenda.'
       );
     } finally {

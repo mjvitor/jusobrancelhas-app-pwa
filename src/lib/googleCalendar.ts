@@ -179,7 +179,23 @@ function buildCalendarEventBody(
       dateTime: formatLocalRfc3339(endDate),
       timeZone,
     },
+    extendedProperties: {
+      private: {
+        juStudioAppointmentId: appointment.id,
+      },
+    },
   };
+}
+
+function getAppointmentTimeBounds(appointment: Appointment): {
+  startDate: Date;
+  endDate: Date;
+} {
+  const [y, m, d] = appointment.date.split('-').map(Number);
+  const [hh, mm] = appointment.time.split(':').map(Number);
+  const startDate = new Date(y, (m || 1) - 1, d || 1, hh || 9, mm || 0, 0);
+  const endDate = new Date(startDate.getTime() + (appointment.durationMinutes || 45) * 60000);
+  return {startDate, endDate};
 }
 
 async function calendarFetch(url: string, init: RequestInit): Promise<Response> {
@@ -211,6 +227,93 @@ async function calendarFetch(url: string, init: RequestInit): Promise<Response> 
 export interface CalendarEventSyncResult {
   eventId: string;
   htmlLink?: string;
+  alreadyExisted?: boolean;
+}
+
+interface RawGoogleCalendarEvent {
+  id?: string;
+  status?: string;
+  summary?: string;
+  htmlLink?: string;
+  start?: {dateTime?: string};
+}
+
+/**
+ * Checks Google Calendar before creating an event so resending pending items never creates duplicates:
+ * 1) Exact match by private extended property `juStudioAppointmentId`.
+ * 2) Fallback match by exact start minute + matching client/service title (for legacy events).
+ */
+async function findExistingCalendarEvent(
+  appointment: Appointment,
+  client: Client | undefined,
+  settings: StudioSettings
+): Promise<CalendarEventSyncResult | null> {
+  // 1. Exact lookup by our private appointment ID tag
+  const byIdUrl = `${CALENDAR_API_BASE}?privateExtendedProperty=${encodeURIComponent(
+    `juStudioAppointmentId=${appointment.id}`
+  )}&showDeleted=false&maxResults=5`;
+
+  const byIdRes = await calendarFetch(byIdUrl, {method: 'GET'});
+  if (byIdRes.ok) {
+    const data = (await byIdRes.json()) as {items?: RawGoogleCalendarEvent[]};
+    const match = (data.items || []).find((item) => item.id && item.status !== 'cancelled');
+    if (match?.id) {
+      return {eventId: match.id, htmlLink: match.htmlLink, alreadyExisted: true};
+    }
+  }
+
+  // 2. Fallback lookup in the exact time window for legacy events without extendedProperties
+  const {startDate, endDate} = getAppointmentTimeBounds(appointment);
+  const windowStart = new Date(startDate.getTime() - 60_000);
+  const windowEnd = new Date(endDate.getTime() + 60_000);
+  const byWindowUrl = `${CALENDAR_API_BASE}?timeMin=${encodeURIComponent(
+    windowStart.toISOString()
+  )}&timeMax=${encodeURIComponent(
+    windowEnd.toISOString()
+  )}&singleEvents=true&showDeleted=false&maxResults=25`;
+
+  const byWindowRes = await calendarFetch(byWindowUrl, {method: 'GET'});
+  if (!byWindowRes.ok) return null;
+
+  const windowData = (await byWindowRes.json()) as {items?: RawGoogleCalendarEvent[]};
+  const clientName = (client?.name || 'Cliente').trim().toLowerCase();
+  const servicesLabel = (appointment.serviceNames.join(' + ') || 'Design de Sobrancelhas')
+    .trim()
+    .toLowerCase();
+  const expectedTitle = `${clientName} - ${servicesLabel}`;
+  const legacyPrefix = `${(settings.studioName || 'JU SOBRANCELHAS').trim().toLowerCase()} · `;
+  const targetStartMs = startDate.getTime();
+
+  const windowMatch = (windowData.items || []).find((item) => {
+    if (!item.id || item.status === 'cancelled' || !item.start?.dateTime) return false;
+    const itemStartMs = new Date(item.start.dateTime).getTime();
+    if (Math.abs(itemStartMs - targetStartMs) > 60_000) return false;
+    const normSummary = (item.summary || '').trim().toLowerCase();
+    return (
+      normSummary === expectedTitle ||
+      normSummary === `${legacyPrefix}${expectedTitle}` ||
+      (normSummary.includes(clientName) && normSummary.includes(servicesLabel))
+    );
+  });
+
+  if (!windowMatch?.id) return null;
+
+  // Stamp extendedProperties on the matched legacy event so future lookups are instant
+  try {
+    const payload = buildCalendarEventBody(appointment, client, settings);
+    await calendarFetch(`${CALENDAR_API_BASE}/${encodeURIComponent(windowMatch.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Linking the existing event ID is still safe even if the tag patch fails
+  }
+
+  return {
+    eventId: windowMatch.id,
+    htmlLink: windowMatch.htmlLink,
+    alreadyExisted: true,
+  };
 }
 
 export async function createGoogleCalendarEvent(
@@ -218,6 +321,12 @@ export async function createGoogleCalendarEvent(
   client: Client | undefined,
   settings: StudioSettings
 ): Promise<CalendarEventSyncResult> {
+  // Always verify on Google Calendar first to guarantee zero duplicates
+  const existing = await findExistingCalendarEvent(appointment, client, settings);
+  if (existing) {
+    return existing;
+  }
+
   const payload = buildCalendarEventBody(appointment, client, settings);
   const res = await calendarFetch(CALENDAR_API_BASE, {
     method: 'POST',
@@ -236,6 +345,7 @@ export async function createGoogleCalendarEvent(
   return {
     eventId: data.id,
     htmlLink: data.htmlLink,
+    alreadyExisted: false,
   };
 }
 

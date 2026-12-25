@@ -1776,28 +1776,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <div className="text-xs text-[var(--text-secondary)]">
                       {googleUser.email} ·{' '}
-                      <span
-                        className={
-                          hasCalendarToken
-                            ? 'text-[var(--success)] font-medium'
-                            : 'text-[var(--warning)] font-medium'
-                        }
-                      >
-                        {hasCalendarToken ? 'Sincronização ativa' : 'Sessão pausada'}
+                      <span className="text-[var(--success)] font-medium">
+                        {hasCalendarToken ? 'Sincronização ativa' : 'Conta vinculada'}
                       </span>
                     </div>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">
+                      Ao agendar, reagendar, cancelar ou reenviar pendentes, o app sincroniza
+                      automaticamente com verificação anti-duplicidade.
+                    </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    {!hasCalendarToken && (
-                      <GoogleSignInButton
-                        compact
-                        loading={isGoogleAuthLoading}
-                        label="Reconectar rápido"
-                        onClick={() => {
-                          void onConnectGoogle();
-                        }}
-                      />
-                    )}
                     <GoogleSignInButton
                       compact
                       loading={isGoogleAuthLoading}
@@ -1841,7 +1829,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <PWAInstallButton variant="full" />
               <div className="pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)] tabular-nums">
-                Versão 1.3 · {state.clients.length} clientes · {state.appointments.length}{' '}
+                Versão 1.4 · {state.clients.length} clientes · {state.appointments.length}{' '}
                 agendamentos · {state.expenses.length} despesas
               </div>
             </div>

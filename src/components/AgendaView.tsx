@@ -317,16 +317,14 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
           <div className="min-w-0">
             <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
               {googleUser
-                ? isCalendarReady
-                  ? `Google Agenda conectada · ${googleUser.email}`
-                  : `Google Agenda pronta · ${googleUser.email}`
+                ? `Google Agenda vinculada · ${googleUser.email}`
                 : 'Sincronização Automática com Google Agenda'}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
               {googleUser
-                ? isCalendarReady
-                  ? 'Novos agendamentos, reagendamentos e cancelamentos sincronizam direto no seu calendário Google.'
-                  : 'Sessão em espera · Reconecta automaticamente ao agendar, reagendar ou cancelar, ou toque em Reconectar rápido.'
+                ? pendingSyncAppointments.length > 0
+                  ? `${pendingSyncAppointments.length} agendamento${pendingSyncAppointments.length === 1 ? '' : 's'} pendente${pendingSyncAppointments.length === 1 ? '' : 's'} de envio. Toque em Reenviar pendentes para enviar sem duplicar.`
+                  : 'Tudo sincronizado · Novos agendamentos, reagendamentos e cancelamentos vão direto para sua Google Agenda.'
                 : 'Cada profissional conecta a própria conta Google para criar, atualizar e cancelar horários automaticamente.'}
             </p>
           </div>
@@ -357,20 +355,10 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                     <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span>
-                    Sincronizar {pendingSyncAppointments.length} pendente
+                    Reenviar {pendingSyncAppointments.length} pendente
                     {pendingSyncAppointments.length === 1 ? '' : 's'}
                   </span>
                 </button>
-              )}
-              {!isCalendarReady && (
-                <GoogleSignInButton
-                  compact
-                  loading={isGoogleAuthLoading}
-                  label="Reconectar rápido"
-                  onClick={() => {
-                    void onConnectGoogle();
-                  }}
-                />
               )}
               <button
                 type="button"
@@ -391,7 +379,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
                 className="min-h-[44px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)]/35 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>{isCalendarReady ? 'Desconectar' : 'Sair'}</span>
+                <span>Sair</span>
               </button>
             </>
           )}
@@ -1015,7 +1003,7 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
       <ModalSheet
         isOpen={confirmBulkSyncOpen}
         onClose={() => !isBulkSyncing && setConfirmBulkSyncOpen(false)}
-        title="Sincronizar com Google Agenda"
+        title="Reenviar pendentes para Google Agenda"
         subtitle={googleUser ? `Conta destino: ${googleUser.email}` : undefined}
         maxWidthClass="md:max-w-md"
         footer={
@@ -1040,8 +1028,8 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
               {isBulkSyncing && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
               <span>
                 {isBulkSyncing
-                  ? 'Enviando...'
-                  : `Criar ${pendingSyncAppointments.length} evento${pendingSyncAppointments.length === 1 ? '' : 's'}`}
+                  ? 'Verificando e enviando...'
+                  : `Reenviar ${pendingSyncAppointments.length} pendente${pendingSyncAppointments.length === 1 ? '' : 's'}`}
               </span>
             </button>
           </div>
@@ -1049,14 +1037,17 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
       >
         <div className="space-y-3 py-1">
           <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-            Os agendamentos futuros abaixo ainda não estão na sua Google Agenda. Confirme para
-            criar esses compromissos automaticamente em{' '}
-            <strong className="text-[var(--text-primary)]">{googleUser?.email}</strong>:
+            Os agendamentos abaixo ainda não foram vinculados à sua Google Agenda. Confirme para
+            enviar para <strong className="text-[var(--text-primary)]">{googleUser?.email}</strong>:
           </p>
+          <div className="rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/35 px-3 py-2 text-xs text-[var(--text-secondary)] leading-relaxed">
+            <strong className="text-[var(--text-primary)]">Proteção anti-duplicidade ativa:</strong>{' '}
+            antes de criar cada evento, verificamos se ele já existe no seu Google Agenda para
+            nunca duplicar horários.
+          </div>
           {!isCalendarReady && (
             <p className="text-xs text-[var(--text-muted)]">
-              Como o app foi reaberto agora, o Google fará uma confirmação rápida da sua conta
-              antes de enviar os compromissos.
+              O Google poderá pedir uma confirmação rápida da sua conta antes de concluir o envio.
             </p>
           )}
           <div className="max-h-56 overflow-y-auto divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
