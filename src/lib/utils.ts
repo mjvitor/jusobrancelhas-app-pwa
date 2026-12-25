@@ -189,10 +189,10 @@ export interface WorkingHoursFitResult {
   overflowMessage?: string;
 }
 
-export function getNormalizedWorkingShifts(
-  settings: StudioSettings
+function normalizeShiftList(
+  ranges: {start: string; end: string}[] | undefined
 ): {startMin: number; endMin: number; start: string; end: string}[] {
-  const raw = (settings.workingHours ?? [])
+  const raw = (ranges ?? [])
     .filter((r) => /^\d{2}:\d{2}$/.test(r.start) && /^\d{2}:\d{2}$/.test(r.end))
     .map((r) => ({startMin: timeToMinutes(r.start), endMin: timeToMinutes(r.end)}))
     .filter((r) => r.endMin > r.startMin)
@@ -215,6 +215,27 @@ export function getNormalizedWorkingShifts(
   }));
 }
 
+export function getNormalizedWorkingShifts(
+  settings: StudioSettings,
+  dayOfWeek?: number
+): {startMin: number; endMin: number; start: string; end: string}[] {
+  if (typeof dayOfWeek === 'number' && settings.workingHoursByDay?.[dayOfWeek]?.length) {
+    const custom = normalizeShiftList(settings.workingHoursByDay[dayOfWeek]);
+    if (custom.length > 0) return custom;
+  }
+  return normalizeShiftList(settings.workingHours);
+}
+
+export function hasAnyWorkingShifts(settings: StudioSettings): boolean {
+  if (normalizeShiftList(settings.workingHours).length > 0) return true;
+  if (settings.workingHoursByDay) {
+    for (const ranges of Object.values(settings.workingHoursByDay)) {
+      if (normalizeShiftList(ranges).length > 0) return true;
+    }
+  }
+  return false;
+}
+
 export function checkWorkingHoursFit(params: {
   date: string;
   time: string;
@@ -223,8 +244,9 @@ export function checkWorkingHoursFit(params: {
 }): WorkingHoursFitResult {
   const {date, time, durationMinutes, settings} = params;
   const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
-  const isWorkingDay = workingDays.includes(getDayOfWeek(date));
-  const shifts = getNormalizedWorkingShifts(settings);
+  const dayOfWeek = getDayOfWeek(date);
+  const isWorkingDay = workingDays.includes(dayOfWeek);
+  const shifts = getNormalizedWorkingShifts(settings, dayOfWeek);
 
   if (!isWorkingDay) {
     return {
@@ -279,8 +301,9 @@ export function getDayAvailability(params: {
 }): DayAvailability {
   const {date, durationMinutes, appointments, settings, excludeAppointmentId} = params;
   const workingDays = settings.workingDays ?? [2, 3, 4, 5, 6];
-  const isWorkingDay = workingDays.includes(getDayOfWeek(date));
-  const shifts = getNormalizedWorkingShifts(settings);
+  const dayOfWeek = getDayOfWeek(date);
+  const isWorkingDay = workingDays.includes(dayOfWeek);
+  const shifts = getNormalizedWorkingShifts(settings, dayOfWeek);
   const buffer = Math.max(0, settings.bufferMinutes || 0);
   const serviceDur = Math.max(15, durationMinutes || 45);
   const minCatalogDur = Math.max(

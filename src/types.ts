@@ -177,7 +177,8 @@ export interface StudioSettings {
   packageTemplates: PackageTemplate[];
   scheduleEnabled: boolean;
   workingDays: number[]; // 0 = Dom, 1 = Seg, ..., 6 = Sáb
-  workingHours: WorkingHoursRange[]; // Faixas de funcionamento (ex: 13:00 às 17:00)
+  workingHours: WorkingHoursRange[]; // Faixas padrão de funcionamento (ex: 14:00 às 17:00)
+  workingHoursByDay?: Record<number, WorkingHoursRange[]>; // Turnos personalizados por dia (ex: Sábado)
   bufferMinutes: number; // Intervalo entre clientes (0, 5, 10, 15...)
   fixedSlots?: string[]; // Legado mantido apenas para compatibilidade de backup
   paymentMethods: string[];

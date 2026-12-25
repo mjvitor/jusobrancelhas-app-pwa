@@ -114,8 +114,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [editingPkgTplId, setEditingPkgTplId] = useState<string | null>(null);
 
   // New working hours shift inputs
-  const [newShiftStart, setNewShiftStart] = useState('13:00');
+  const [newShiftStart, setNewShiftStart] = useState('14:00');
   const [newShiftEnd, setNewShiftEnd] = useState('17:00');
+  const [expandedCustomDay, setExpandedCustomDay] = useState<number | null>(null);
+  const [dayShiftStart, setDayShiftStart] = useState('09:00');
+  const [dayShiftEnd, setDayShiftEnd] = useState('13:00');
 
   // Confirmations
   const [confirmClear, setConfirmClear] = useState(false);
@@ -135,6 +138,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const workingHours = [...(settings.workingHours ?? [])].sort((a, b) =>
     a.start.localeCompare(b.start)
   );
+  const workingHoursByDay = settings.workingHoursByDay ?? {};
   const bufferMinutes = settings.bufferMinutes ?? 0;
 
   const patchSettings = (partial: Partial<StudioSettings>) => {
@@ -278,7 +282,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const applyWorkingHoursPreset = (preset: 'afternoon' | 'full' | 'split') => {
     const presets = {
-      afternoon: [{id: 'shift_tarde', start: '13:00', end: '17:00'}],
+      afternoon: [{id: 'shift_tarde', start: '14:00', end: '17:00'}],
       full: [{id: 'shift_integral', start: '09:00', end: '18:00'}],
       split: [
         {id: 'shift_manha', start: '09:00', end: '12:00'},
@@ -286,12 +290,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ],
     };
     const labels = {
-      afternoon: 'Turno 13:00 às 17:00 aplicado.',
+      afternoon: 'Turno 14:00 às 17:00 aplicado (você pode ajustar os horários abaixo).',
       full: 'Turno contínuo 09:00 às 18:00 aplicado.',
       split: 'Turnos Manhã (09:00–12:00) e Tarde (13:30–18:00) aplicados.',
     };
     patchSettings({workingHours: presets[preset]});
     onNotify(labels[preset]);
+  };
+
+  // Per-weekday custom working hours handlers
+  const enableCustomDayHours = (dayIdx: number) => {
+    const initial =
+      dayIdx === 6
+        ? [{id: generateId(`shift_d${dayIdx}`), start: '09:00', end: '13:00'}]
+        : workingHours.length > 0
+          ? workingHours.map((r) => ({...r, id: generateId(`shift_d${dayIdx}`)}))
+          : [{id: generateId(`shift_d${dayIdx}`), start: '14:00', end: '17:00'}];
+    patchSettings({
+      workingHoursByDay: {
+        ...workingHoursByDay,
+        [dayIdx]: initial,
+      },
+    });
+    setExpandedCustomDay(dayIdx);
+  };
+
+  const resetCustomDayHours = (dayIdx: number) => {
+    const next = {...workingHoursByDay};
+    delete next[dayIdx];
+    patchSettings({workingHoursByDay: next});
+    onNotify('Dia voltou a usar o turno padrão.');
+  };
+
+  const handleUpdateDayShift = (
+    dayIdx: number,
+    id: string,
+    field: 'start' | 'end',
+    value: string
+  ) => {
+    if (!/^\d{2}:\d{2}$/.test(value)) return;
+    const list = workingHoursByDay[dayIdx] ?? [];
+    const target = list.find((r) => r.id === id);
+    if (!target) return;
+    const nextStart = field === 'start' ? value : target.start;
+    const nextEnd = field === 'end' ? value : target.end;
+    if (nextStart >= nextEnd) {
+      onNotify('O horário final do turno deve ser maior que o horário inicial.');
+      return;
+    }
+    const nextList = list
+      .map((r) => (r.id === id ? {...r, start: nextStart, end: nextEnd} : r))
+      .sort((a, b) => a.start.localeCompare(b.start));
+    patchSettings({
+      workingHoursByDay: {
+        ...workingHoursByDay,
+        [dayIdx]: nextList,
+      },
+    });
+  };
+
+  const handleAddDayShift = (e: React.FormEvent, dayIdx: number) => {
+    e.preventDefault();
+    if (!/^\d{2}:\d{2}$/.test(dayShiftStart) || !/^\d{2}:\d{2}$/.test(dayShiftEnd)) return;
+    if (dayShiftStart >= dayShiftEnd) {
+      onNotify('O horário final precisa ser maior que o horário inicial.');
+      return;
+    }
+    const list = workingHoursByDay[dayIdx] ?? [];
+    const nextList = [
+      ...list,
+      {id: generateId(`shift_d${dayIdx}`), start: dayShiftStart, end: dayShiftEnd},
+    ].sort((a, b) => a.start.localeCompare(b.start));
+    patchSettings({
+      workingHoursByDay: {
+        ...workingHoursByDay,
+        [dayIdx]: nextList,
+      },
+    });
+    onNotify(`Turno ${dayShiftStart}–${dayShiftEnd} adicionado.`);
+  };
+
+  const removeDayShift = (dayIdx: number, id: string) => {
+    const list = workingHoursByDay[dayIdx] ?? [];
+    if (list.length <= 1) {
+      resetCustomDayHours(dayIdx);
+      return;
+    }
+    patchSettings({
+      workingHoursByDay: {
+        ...workingHoursByDay,
+        [dayIdx]: list.filter((r) => r.id !== id),
+      },
+    });
   };
 
   // Payment Methods CRUD
@@ -1246,11 +1336,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Turnos de funcionamento */}
+                  {/* Turnos padrão de funcionamento */}
                   <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                        Turnos de funcionamento ({workingHours.length})
+                        Turnos padrão ({workingHours.length})
                       </span>
                       <div className="flex items-center gap-2 text-[11px]">
                         <button
@@ -1258,7 +1348,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onClick={() => applyWorkingHoursPreset('afternoon')}
                           className="text-[var(--accent)] hover:underline cursor-pointer"
                         >
-                          13h–17h
+                          14h–17h
                         </button>
                         <span className="text-[var(--text-muted)]">·</span>
                         <button
@@ -1348,6 +1438,183 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </button>
                     </form>
                   </div>
+
+                  {/* Horário personalizado por dia (ex: Sábado) */}
+                  {workingDays.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
+                      <div>
+                        <span className="block text-xs font-semibold text-[var(--text-secondary)]">
+                          Horário personalizado por dia (opcional)
+                        </span>
+                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                          Use quando algum dia tiver turno diferente do padrão (ex.: Sábado só de
+                          manhã).
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {[
+                          {idx: 0, label: 'Domingo'},
+                          {idx: 1, label: 'Segunda'},
+                          {idx: 2, label: 'Terça'},
+                          {idx: 3, label: 'Quarta'},
+                          {idx: 4, label: 'Quinta'},
+                          {idx: 5, label: 'Sexta'},
+                          {idx: 6, label: 'Sábado'},
+                        ]
+                          .filter((d) => workingDays.includes(d.idx))
+                          .map((day) => {
+                            const customList = workingHoursByDay[day.idx];
+                            const hasCustom = Boolean(customList && customList.length > 0);
+                            const isExpanded = expandedCustomDay === day.idx;
+                            const summaryText = hasCustom
+                              ? customList!.map((s) => `${s.start}–${s.end}`).join(' · ')
+                              : `Padrão (${workingHours.map((s) => `${s.start}–${s.end}`).join(' · ')})`;
+
+                            return (
+                              <div
+                                key={day.idx}
+                                className={`rounded-xl border transition-colors ${
+                                  hasCustom
+                                    ? 'border-[var(--accent)]/45 bg-[var(--accent-soft)]/25'
+                                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
+                                }`}
+                              >
+                                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-[var(--text-primary)]">
+                                      {day.label}
+                                    </div>
+                                    <div
+                                      className={`text-[11px] tabular-nums truncate ${
+                                        hasCustom
+                                          ? 'text-[var(--accent)] font-medium'
+                                          : 'text-[var(--text-muted)]'
+                                      }`}
+                                    >
+                                      {summaryText}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {hasCustom ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setExpandedCustomDay(isExpanded ? null : day.idx)
+                                          }
+                                          className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer"
+                                        >
+                                          {isExpanded ? 'Fechar' : 'Editar'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => resetCustomDayHours(day.idx)}
+                                          className="min-h-[34px] px-2 rounded-lg text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
+                                        >
+                                          Padrão
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => enableCustomDayHours(day.idx)}
+                                        className="min-h-[34px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)]/60 text-[11px] font-semibold text-[var(--accent)] cursor-pointer"
+                                      >
+                                        Personalizar
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {hasCustom && isExpanded && (
+                                  <div className="px-3 pb-3 pt-2 border-t border-[var(--border-hairline)]/70 space-y-2">
+                                    {customList!.map((shift, sIdx) => (
+                                      <div
+                                        key={shift.id}
+                                        className="flex items-center gap-2"
+                                      >
+                                        <input
+                                          type="time"
+                                          aria-label={`Início ${day.label} turno ${sIdx + 1}`}
+                                          value={shift.start}
+                                          onChange={(e) =>
+                                            handleUpdateDayShift(
+                                              day.idx,
+                                              shift.id,
+                                              'start',
+                                              e.target.value
+                                            )
+                                          }
+                                          className="flex-1 min-w-0 min-h-[38px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs font-numeric font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                                        />
+                                        <span className="text-xs text-[var(--text-muted)] shrink-0">
+                                          às
+                                        </span>
+                                        <input
+                                          type="time"
+                                          aria-label={`Fim ${day.label} turno ${sIdx + 1}`}
+                                          value={shift.end}
+                                          onChange={(e) =>
+                                            handleUpdateDayShift(
+                                              day.idx,
+                                              shift.id,
+                                              'end',
+                                              e.target.value
+                                            )
+                                          }
+                                          className="flex-1 min-w-0 min-h-[38px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs font-numeric font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => removeDayShift(day.idx, shift.id)}
+                                          aria-label={`Remover turno de ${day.label}`}
+                                          className="min-h-[36px] min-w-[36px] rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 flex items-center justify-center shrink-0 cursor-pointer"
+                                        >
+                                          <X className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    ))}
+
+                                    <form
+                                      onSubmit={(e) => handleAddDayShift(e, day.idx)}
+                                      className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 pt-1"
+                                    >
+                                      <input
+                                        type="time"
+                                        required
+                                        aria-label={`Novo início ${day.label}`}
+                                        value={dayShiftStart}
+                                        onChange={(e) => setDayShiftStart(e.target.value)}
+                                        className="flex-1 min-w-[90px] min-h-[36px] rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs font-numeric text-[var(--text-primary)]"
+                                      />
+                                      <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                                        às
+                                      </span>
+                                      <input
+                                        type="time"
+                                        required
+                                        aria-label={`Novo fim ${day.label}`}
+                                        value={dayShiftEnd}
+                                        onChange={(e) => setDayShiftEnd(e.target.value)}
+                                        className="flex-1 min-w-[90px] min-h-[36px] rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-xs font-numeric text-[var(--text-primary)]"
+                                      />
+                                      <button
+                                        type="submit"
+                                        className="w-full sm:w-auto min-h-[36px] px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] text-[11px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                        <span>+ Turno</span>
+                                      </button>
+                                    </form>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Intervalo entre clientes (buffer) */}
                   <div className="space-y-1.5 pt-2 border-t border-[var(--border-hairline)]">

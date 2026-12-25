@@ -13,8 +13,8 @@ import {
   formatWeekdayShort,
   getDayAvailability,
   getDetailedConflicts,
-  getNormalizedWorkingShifts,
   getSuggestedAlternativeTimes,
+  hasAnyWorkingShifts,
   minutesToTime,
   timeToMinutes,
 } from '../lib/utils';
@@ -74,8 +74,10 @@ export const RescheduleCancelModal: React.FC<RescheduleCancelModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const normalizedShifts = useMemo(() => getNormalizedWorkingShifts(settings), [settings]);
-  const hasScheduleGrid = settings.scheduleEnabled !== false && normalizedShifts.length > 0;
+  const hasScheduleGrid = useMemo(
+    () => settings.scheduleEnabled !== false && hasAnyWorkingShifts(settings),
+    [settings]
+  );
 
   useEffect(() => {
     if (!mode || !appointment) return;

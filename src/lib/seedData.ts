@@ -43,6 +43,7 @@ export function createDefaultSettings(): StudioSettings {
       {id: 'shift_manha', start: '09:00', end: '12:00'},
       {id: 'shift_tarde', start: '13:30', end: '18:00'},
     ],
+    workingHoursByDay: {},
     bufferMinutes: 0,
     paymentMethods: ['Pix', 'Dinheiro', 'Cartão de Crédito', 'Cartão de Débito'],
     expenseCategories: [

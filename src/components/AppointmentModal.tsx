@@ -25,9 +25,11 @@ import {
   formatWeekdayShort,
   generateId,
   getDayAvailability,
+  getDayOfWeek,
   getDetailedConflicts,
   getNormalizedWorkingShifts,
   getSuggestedAlternativeTimes,
+  hasAnyWorkingShifts,
   minutesToTime,
   timeToMinutes,
   toDateKey,
@@ -111,8 +113,10 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   const [error, setError] = useState('');
 
   const isCalendarReady = Boolean(googleUser && hasCalendarToken);
-  const normalizedShifts = useMemo(() => getNormalizedWorkingShifts(settings), [settings]);
-  const hasScheduleGrid = settings.scheduleEnabled !== false && normalizedShifts.length > 0;
+  const hasScheduleGrid = useMemo(
+    () => settings.scheduleEnabled !== false && hasAnyWorkingShifts(settings),
+    [settings]
+  );
 
   // Saved confirmation state (manual Google Calendar link fallback when not auto-synced)
   const [savedSuccess, setSavedSuccess] = useState<{
@@ -130,8 +134,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     setIsSaving(false);
     setConfirmConflictOverride(false);
 
-    const shifts = getNormalizedWorkingShifts(settings);
-    const gridActive = settings.scheduleEnabled !== false && shifts.length > 0;
+    const gridActive = settings.scheduleEnabled !== false && hasAnyWorkingShifts(settings);
 
     if (editingAppointment) {
       setClientId(editingAppointment.clientId);
@@ -162,6 +165,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
     } else {
       const initialClient = preselectedClientId || '';
       const initialDate = preselectedDate || toDateKey(new Date());
+      const dayShifts = getNormalizedWorkingShifts(settings, getDayOfWeek(initialDate));
       const firstSrv = settings.services[0];
       const initialDuration = firstSrv?.durationMinutes || 45;
       setClientId(initialClient);
@@ -172,7 +176,7 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
       setDate(initialDate);
 
       if (preselectedFlexible) {
-        setTime(preselectedTime || shifts[0]?.start || '13:00');
+        setTime(preselectedTime || dayShifts[0]?.start || '14:00');
         setUseFlexibleTime(true);
       } else if (preselectedTime) {
         setTime(preselectedTime);
@@ -192,10 +196,10 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
         });
         const bestPick =
           availability.suggestedSlots.find((s) => s.isBestFit) || availability.suggestedSlots[0];
-        setTime(bestPick?.time || shifts[0]?.start || '13:00');
+        setTime(bestPick?.time || dayShifts[0]?.start || '14:00');
         setUseFlexibleTime(!availability.isWorkingDay);
       } else {
-        setTime(shifts[0]?.start || '13:00');
+        setTime(dayShifts[0]?.start || '14:00');
         setUseFlexibleTime(true);
       }
 
@@ -240,13 +244,19 @@ export const AppointmentModal: React.FC<AppointmentModalProps> = ({
   }, [locationType, selectedClient, settings.defaultAddress, isOpen, editingAppointment]);
 
   const filteredClients = useMemo(() => {
-    const q = clientSearch.trim().toLowerCase();
+    const normalizeText = (value: string) =>
+      value
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const q = normalizeText(clientSearch.trim());
+    const qDigits = clientSearch.replace(/\D/g, '');
     if (!q) return clients;
     return clients.filter(
       (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.phone.replace(/\D/g, '').includes(q.replace(/\D/g, '')) ||
-        (c.instagram || '').toLowerCase().includes(q)
+        normalizeText(c.name).includes(q) ||
+        (qDigits.length > 0 && c.phone.replace(/\D/g, '').includes(qDigits)) ||
+        normalizeText(c.instagram || '').includes(q)
     );
   }, [clients, clientSearch]);
 

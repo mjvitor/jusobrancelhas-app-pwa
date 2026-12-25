@@ -7,6 +7,7 @@ import {
   Search,
   Star,
   UserPlus,
+  X,
 } from 'lucide-react';
 import type {Appointment, Client, StudioSettings} from '../types';
 import {
@@ -82,19 +83,25 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   }, [clients, appointments, settings.anamnesisQuestions]);
 
   const filteredClients = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const normalizeText = (value: string) =>
+      value
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const q = normalizeText(search.trim());
+    const qDigits = search.replace(/\D/g, '');
     return clients
       .filter((c) => {
         if (q) {
-          const matches =
-            c.name.toLowerCase().includes(q) ||
-            c.phone.replace(/\D/g, '').includes(q.replace(/\D/g, '')) ||
-            (c.instagram || '').toLowerCase().includes(q);
-          if (!matches) return false;
+          const matchesName = normalizeText(c.name).includes(q);
+          const matchesPhone =
+            qDigits.length > 0 && c.phone.replace(/\D/g, '').includes(qDigits);
+          const matchesInstagram = normalizeText(c.instagram || '').includes(q);
+          if (!matchesName && !matchesPhone && !matchesInstagram) return false;
         }
         const m = clientMetrics.get(c.id);
         if (filter === 'return_due') {
-          return m?.daysSince !== null && (m?.daysSince ?? 0) >= 18;
+          return m?.daysSince !== null && m?.daysSince !== undefined && m.daysSince >= 18;
         }
         if (filter === 'pending_anamnesis') {
           return Boolean(m?.pendingAnamnesis);
@@ -110,6 +117,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         const d = clientMetrics.get(c.id)?.daysSince;
         return d !== null && d !== undefined && d >= 18;
       }).length,
+    [clients, clientMetrics]
+  );
+
+  const pendingAnamnesisCount = useMemo(
+    () => clients.filter((c) => Boolean(clientMetrics.get(c.id)?.pendingAnamnesis)).length,
     [clients, clientMetrics]
   );
 
@@ -140,22 +152,32 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       {/* Search & Filter */}
       <div className="flex flex-col md:flex-row gap-3">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             placeholder="Buscar por nome, telefone ou Instagram..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-10 pr-3.5 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full min-h-[44px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-10 pr-10 text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Limpar busca"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] shrink-0">
           {(
             [
-              {id: 'all', label: 'Todas'},
+              {id: 'all', label: `Todas (${clients.length})`},
               {id: 'return_due', label: `Retorno (${returnDueCount})`},
-              {id: 'pending_anamnesis', label: 'Ficha pendente'},
+              {id: 'pending_anamnesis', label: `Ficha (${pendingAnamnesisCount})`},
             ] as const
           ).map((tab) => (
             <button
@@ -178,16 +200,31 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       {filteredClients.length === 0 ? (
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center space-y-3">
           <p className="text-sm font-medium text-[var(--text-primary)]">
-            Nenhuma cliente encontrada.
+            {clients.length === 0
+              ? 'Nenhuma cliente cadastrada ainda.'
+              : 'Nenhuma cliente encontrada com esse filtro.'}
           </p>
-          <button
-            type="button"
-            onClick={onNewClient}
-            className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Cadastrar Primeira Cliente</span>
-          </button>
+          {clients.length > 0 && (search || filter !== 'all') ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              className="min-h-[44px] px-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-sm font-medium text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <span>Limpar filtros</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onNewClient}
+              className="min-h-[44px] px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-sm font-medium inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Cadastrar Primeira Cliente</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

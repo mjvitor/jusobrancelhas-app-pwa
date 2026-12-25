@@ -94,6 +94,37 @@ function normalizeState(raw: unknown): StudioState | null {
               }))
               .sort((a, b) => a.start.localeCompare(b.start))
           : defaults.workingHours,
+      workingHoursByDay: (() => {
+        const rawByDay = candidate.settings?.workingHoursByDay;
+        if (!rawByDay || typeof rawByDay !== 'object') return {};
+        const cleaned: Record<number, {id: string; start: string; end: string}[]> = {};
+        for (const [k, list] of Object.entries(rawByDay)) {
+          const dayNum = Number(k);
+          if (!Number.isInteger(dayNum) || dayNum < 0 || dayNum > 6 || !Array.isArray(list)) {
+            continue;
+          }
+          const valid = list
+            .filter(
+              (r): r is {id: string; start: string; end: string} =>
+                Boolean(r) &&
+                typeof r.start === 'string' &&
+                typeof r.end === 'string' &&
+                /^\d{2}:\d{2}$/.test(r.start) &&
+                /^\d{2}:\d{2}$/.test(r.end) &&
+                r.start < r.end
+            )
+            .map((r, idx) => ({
+              id: r.id || `shift_d${dayNum}_${idx}`,
+              start: r.start,
+              end: r.end,
+            }))
+            .sort((a, b) => a.start.localeCompare(b.start));
+          if (valid.length > 0) {
+            cleaned[dayNum] = valid;
+          }
+        }
+        return cleaned;
+      })(),
       bufferMinutes:
         typeof candidate.settings?.bufferMinutes === 'number' &&
         candidate.settings.bufferMinutes >= 0 &&

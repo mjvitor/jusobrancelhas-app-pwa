@@ -34,8 +34,8 @@ import {
   formatWeekdayFull,
   formatWeekdayShort,
   getDayAvailability,
-  getNormalizedWorkingShifts,
   getRemainingAmount,
+  hasAnyWorkingShifts,
   toDateKey,
 } from '../lib/utils';
 import {Avatar} from './Avatar';
@@ -218,8 +218,10 @@ export const AgendaView: React.FC<AgendaViewProps> = ({
     stripRef.current.scrollBy({left: dir * 210, behavior: 'smooth'});
   };
 
-  const normalizedShifts = useMemo(() => getNormalizedWorkingShifts(settings), [settings]);
-  const hasScheduleGrid = settings.scheduleEnabled !== false && normalizedShifts.length > 0;
+  const hasScheduleGrid = useMemo(
+    () => settings.scheduleEnabled !== false && hasAnyWorkingShifts(settings),
+    [settings]
+  );
 
   const selectedDayAvailability = useMemo(() => {
     if (!hasScheduleGrid) return null;
