@@ -1,5 +1,5 @@
 import type {Client, StudioState} from '../types';
-import {createDefaultSettings, createSeedState} from './seedData';
+import {createDefaultSettings, createEmptyState} from './seedData';
 
 const DB_NAME = 'ju_sobrancelhas_db';
 const DB_VERSION = 1;
@@ -103,9 +103,9 @@ export async function loadStudioState(): Promise<StudioState> {
     // Ignore parse error and use seed
   }
 
-  const seeded = createSeedState();
-  await saveStudioState(seeded);
-  return seeded;
+  const initial = createEmptyState();
+  await saveStudioState(initial);
+  return initial;
 }
 
 export async function saveStudioState(state: StudioState): Promise<void> {
