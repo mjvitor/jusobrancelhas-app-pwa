@@ -1,4 +1,5 @@
 import React, {useEffect} from 'react';
+import {createPortal} from 'react-dom';
 import {X} from 'lucide-react';
 
 interface ModalSheetProps {
@@ -36,7 +37,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
 
   if (!isOpen) return null;
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/50 backdrop-blur-xs md:p-4"
       onClick={(e) => {
@@ -47,7 +48,7 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-sheet w-full ${maxWidthClass} max-h-[92dvh] flex flex-col rounded-t-3xl md:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden`}
+        className={`animate-sheet w-full ${maxWidthClass} max-h-[90dvh] flex flex-col rounded-t-3xl md:rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden`}
       >
         <div className="md:hidden pt-2.5 pb-1 flex justify-center shrink-0">
           <div className="w-10 h-1.5 rounded-full bg-[var(--border-hairline)]" />
@@ -72,14 +73,16 @@ export const ModalSheet: React.FC<ModalSheetProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">{children}</div>
 
         {footer && (
-          <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] pb-safe shrink-0">
+          <div className="px-5 pt-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] shrink-0">
             {footer}
           </div>
         )}
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
