@@ -384,6 +384,16 @@ export default function App() {
         if (cancelled) return;
         setCloudStatus('error');
         const msg = err instanceof Error ? err.message : '';
+        if (activeCloudUidRef.current !== currentUser.uid) {
+          setAccessState('idle');
+          setAuthErrorMessage(
+            msg.toLowerCase().includes('quota exceeded')
+              ? 'Limite diário gratuito da nuvem atingido. Tente novamente mais tarde.'
+              : 'Não foi possível verificar a permissão desta conta agora. Tente novamente.'
+          );
+          await signOutGoogleCalendar().catch(() => undefined);
+          return;
+        }
         if (msg.toLowerCase().includes('quota exceeded')) {
           notify('Limite diário gratuito da nuvem atingido. Renovação automática amanhã.');
         } else {
@@ -640,7 +650,11 @@ export default function App() {
           loginHint: forceAccountPicker ? undefined : knownEmail,
           requireCalendarToken: options?.requireCalendarToken,
         });
+        const prevUid = googleUserRef.current?.uid;
         googleUserRef.current = user;
+        if (prevUid !== user.uid) {
+          setAccessState('checking');
+        }
         setGoogleUser(user);
         setHasCalendarToken(hasToken);
         if (!options?.silentToast && options?.requireCalendarToken && hasToken) {
@@ -1188,7 +1202,7 @@ export default function App() {
     setActiveTab('config');
   };
 
-  if (!state || !authReady || (googleUser && accessState === 'checking')) {
+  if (!state || !authReady || (googleUser && (accessState === 'idle' || accessState === 'checking'))) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
         <div className="text-center space-y-2">
@@ -1196,7 +1210,7 @@ export default function App() {
             SEU STUDIO
           </div>
           <p className="text-xs">
-            {googleUser && accessState === 'checking'
+            {googleUser
               ? 'Verificando permissão de acesso...'
               : 'Carregando estúdio...'}
           </p>
@@ -1227,7 +1241,7 @@ export default function App() {
         demoInviteMessage={demoInviteErrorMessage}
         noticeMessage={toast}
         authErrorMessage={authErrorMessage}
-        onSignInGoogle={() => handleConnectGoogle()}
+        onSignInGoogle={() => handleConnectGoogle({switchAccount: true})}
         onEnterDemoMode={handleEnterDemoMode}
       />
     );
