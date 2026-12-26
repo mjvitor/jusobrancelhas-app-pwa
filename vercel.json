@@ -8,8 +8,8 @@
       "destination": "https://gen-lang-client-0930777090.firebaseapp.com/__/auth/:path*"
     },
     {
-      "source": "/__/firebase/init.json",
-      "destination": "https://gen-lang-client-0930777090.firebaseapp.com/__/firebase/init.json"
+      "source": "/__/firebase/:path*",
+      "destination": "https://gen-lang-client-0930777090.firebaseapp.com/__/firebase/:path*"
     },
     {
       "source": "/(.*)",

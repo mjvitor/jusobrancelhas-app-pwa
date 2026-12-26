@@ -4,8 +4,7 @@ import {doc, getDocFromServer, getFirestore} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 function resolveAuthDomain(): string {
-  const useCustom = import.meta.env.VITE_USE_CUSTOM_AUTH_DOMAIN === 'true';
-  if (useCustom && typeof window !== 'undefined') {
+  if (typeof window !== 'undefined') {
     const host = window.location.host;
     const hostname = window.location.hostname.toLowerCase();
     const isHttps = window.location.protocol === 'https:';
@@ -13,7 +12,9 @@ function resolveAuthDomain(): string {
       hostname === 'localhost' ||
       hostname === '127.0.0.1' ||
       hostname.endsWith('.run.app');
-    if (isHttps && host && !isLocalOrPreview) {
+    const isVercelDomain = hostname.endsWith('.vercel.app');
+    const useCustomEnv = import.meta.env.VITE_USE_CUSTOM_AUTH_DOMAIN === 'true';
+    if (isHttps && host && !isLocalOrPreview && (isVercelDomain || useCustomEnv)) {
       return host;
     }
   }
